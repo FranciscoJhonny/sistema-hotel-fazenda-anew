@@ -491,12 +491,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     if (adultos < 1) {
       setErro('Selecione pelo menos 1 adulto para realizar a reserva.');
       return;
-    }
-
-    if (adultos > 10) {
-      setErro('A quantidade de adultos não pode ultrapassar 10.');
-      return;
-    }
+    }    
 
     if (criancas > capacidadeMaxCriancas) {
       setErro(`A quantidade de crianças não pode ultrapassar ${capacidadeMaxCriancas}.`);
