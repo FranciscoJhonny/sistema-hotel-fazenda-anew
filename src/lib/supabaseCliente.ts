@@ -13,7 +13,7 @@ if (isBrowser) {
   try {
     localStorage.removeItem("anew_supabase_url");
     localStorage.removeItem("anew_supabase_key");
-  } catch {}
+  } catch { }
 }
 
 export function obterClienteSupabase(

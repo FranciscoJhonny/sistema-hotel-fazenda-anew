@@ -19,14 +19,14 @@ import {
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useHotel } from '../contextos/ContextoHotel';
 import { formatarData, formatarMoeda } from '../utilitarios/formatadores';
-import { Reserva, ConsumoExtra, Pagamento, Hospede } from '../tipos';
+import { Hospede } from '../tipos';
 import { hospedeService } from '../servicos/api';
-import { obterClienteSupabase } from '../lib/supabaseCliente';
+import { FnrhService } from '../servicos/api/FnrhService';
 import * as XLSX from 'xlsx-js-style';
 
 type TipoPeriodo = 'HOJE' | 'ESTE_MES' | 'MES_ANTERIOR' | 'ULTIMOS_30_DIAS' | 'PERSONALIZADO';
 
-// Helper universal para compatibilidade .NET (camelCase) e Supabase (lowercase)
+// Helper universal para compatibilidade .NET (camelCase) e lowercase
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -61,8 +61,8 @@ export const PaginaDashboardExecutivo: React.FC = () => {
     useHotel();
   const [carregandoAtualizacao, setCarregandoAtualizacao] = useState<boolean>(false);
 
-  // Estados de dados de acompanhantes e hóspedes para cálculo dinâmico de idades
-  const [acompanhantesDb, setAcompanhantesDb] = useState<any[]>([]);
+  // Estados de fichas FNRH (via API .NET) e hóspedes
+  const [cadastrosFnrhApi, setCadastrosFnrhApi] = useState<any[]>([]);
   const [hospedesLive, setHospedesLive] = useState<Hospede[]>([]);
 
   // Estados de Filtro de Período
@@ -105,40 +105,22 @@ export const PaginaDashboardExecutivo: React.FC = () => {
   const [detalhesAnaliticosAbertos, setDetalhesAnaliticosAbertos] = useState<boolean>(false);
   const [buscaTabela, setBuscaTabela] = useState<string>('');
 
-  // Carregar dados de acompanhantes para o cálculo das idades de tarifação
+  // Carrega fichas FNRH e acompanhantes direto da API .NET
   const carregarAcompanhantesEIdades = useCallback(async () => {
     try {
-      const supabase = obterClienteSupabase();
-      if (!supabase) return;
-
-      const [resAcomp, resFnrhAcomp, resHosp] = await Promise.all([
-        supabase.from('acompanhante').select('*'),
-        supabase.from('cadastro_fnrh_acompanhante').select('*'),
+      const [resFnrh, resHosp] = await Promise.all([
+        FnrhService.listarCadastrosFnrh(),
         hospedeService.listar({ apenasAtivos: true }),
       ]);
 
-      const mapAcomp = new Map<string, any>();
-      (resAcomp.data || []).forEach((item: any) => {
-        const chave = `${(getVal(item, 'nomecompleto', 'nomeCompleto') || '').trim().toLowerCase()}_${
-          getVal(item, 'reservaid', 'reservaId') || getVal(item, 'cadastroid', 'cadastroId')
-        }`;
-        mapAcomp.set(chave, item);
-      });
-      (resFnrhAcomp.data || []).forEach((item: any) => {
-        const chave = `${(getVal(item, 'nomecompleto', 'nomeCompleto') || '').trim().toLowerCase()}_${
-          getVal(item, 'reservaid', 'reservaId') || getVal(item, 'cadastroid', 'cadastroId')
-        }`;
-        if (!mapAcomp.has(chave)) {
-          mapAcomp.set(chave, item);
-        }
-      });
-
-      setAcompanhantesDb(Array.from(mapAcomp.values()));
+      if (resFnrh.sucesso && Array.isArray(resFnrh.dados)) {
+        setCadastrosFnrhApi(resFnrh.dados);
+      }
       if (resHosp.dados) {
         setHospedesLive(resHosp.dados as Hospede[]);
       }
     } catch (err) {
-      console.warn('[PaginaDashboardExecutivo] Erro ao carregar acompanhantes:', err);
+      console.warn('[PaginaDashboardExecutivo] Erro ao carregar fichas FNRH:', err);
     }
   }, []);
 
@@ -164,7 +146,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
 
   const statusPermitidos = ['RESERVADO', 'HOSPEDADO', 'CONCLUIDA'];
 
-  // 1. FILTRAR RESERVAS NO PERÍODO (COMPATÍVEL CAMELCASE & LOWERCASE)
+  // 1. FILTRAR RESERVAS NO PERÍODO
   const reservasFiltradas = useMemo(() => {
     return (reservas || []).filter((r: any) => {
       const status = getVal(r, 'statusreserva', 'statusReserva');
@@ -228,6 +210,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
         const hospedeId = Number(getVal(reserva, 'hospedeid', 'hospedeId'));
         const pacoteId = String(getVal(reserva, 'pacoteid', 'pacoteId'));
         const cadastroid = getVal(reserva, 'cadastroid', 'cadastroId');
+        const entradaRes = extrairDataIso(getVal(reserva, 'dataentrada', 'dataEntrada'));
 
         const quarto = quartos?.find((q: any) => String(getVal(q, 'quartoid', 'quartoId')) === quartoId);
 
@@ -276,41 +259,52 @@ export const PaginaDashboardExecutivo: React.FC = () => {
         );
 
         const titular = hospedeMap.get(hospedeId);
-        const dataNascTitular = getVal(titular, 'datanascimento', 'dataNascimento');
-        const idadeTitular = calcularIdade(dataNascTitular);
 
-        const acompsDaReserva = acompanhantesDb.filter((a: any) => {
-          const aResId = getVal(a, 'reservaid', 'reservaId');
-          const aCadId = getVal(a, 'cadastroid', 'cadastroId');
-          return (
-            (aResId && Number(aResId) === Number(resId)) ||
-            (aCadId && cadastroid && Number(aCadId) === Number(cadastroid))
-          );
+        // Localiza ficha FNRH da reserva
+        const fnrhVinculada = cadastrosFnrhApi.find((f: any) => {
+          if (f.reservaid && Number(f.reservaid) === Number(resId)) return true;
+          if (cadastroid && Number(f.cadastroid) === Number(cadastroid)) return true;
+          const fEntrada = extrairDataIso(f.dataentrada);
+          if (f.hospedeid && Number(f.hospedeid) === hospedeId && fEntrada === entradaRes) return true;
+          return false;
         });
 
-        let adultosCalculados = 0;
-        let criancasMeiaCalculadas = 0;
+        const acompsDaReserva: any[] = Array.isArray(fnrhVinculada?.acompanhantes)
+          ? fnrhVinculada.acompanhantes
+          : [];
+
+        const dataNascTitular = fnrhVinculada?.datanascimento || getVal(titular, 'datanascimento', 'dataNascimento');
+        const idadeTitular = calcularIdade(dataNascTitular);
+        const titularCortesia = Boolean(fnrhVinculada?.titular_cortesia ?? fnrhVinculada?.titularCortesia ?? false);
+
+        // Conta TODOS os adultos e crianças meias presentes (incluindo cortesias, para o Seu Getúlio ver o total real de pessoas)
+        let adultosPresentes = 0;
+        let criancasMeiaPresentes = 0;
+        let qtdCortesias = titularCortesia ? 1 : 0;
 
         if (acompsDaReserva.length > 0 || titular) {
           if (idadeTitular !== null) {
-            if (idadeTitular >= 12) adultosCalculados++;
-            else if (idadeTitular >= 6) criancasMeiaCalculadas++;
+            if (idadeTitular >= 12) adultosPresentes++;
+            else if (idadeTitular >= 6) criancasMeiaPresentes++;
           } else {
-            adultosCalculados++;
+            adultosPresentes++;
           }
 
           acompsDaReserva.forEach((a: any) => {
+            if (a.cortesia) {
+              qtdCortesias++;
+            }
             const dataNascAcomp = getVal(a, 'datanascimento', 'dataNascimento');
             const idade = calcularIdade(dataNascAcomp);
             const menoridade = getVal(a, 'menoridade', 'menoridade');
 
             if (idade !== null) {
-              if (idade >= 12) adultosCalculados++;
-              else if (idade >= 6) criancasMeiaCalculadas++;
+              if (idade >= 12) adultosPresentes++;
+              else if (idade >= 6) criancasMeiaPresentes++;
             } else {
-              if (menoridade === false) adultosCalculados++;
-              else if (menoridade === true) criancasMeiaCalculadas++;
-              else adultosCalculados++;
+              if (menoridade === false) adultosPresentes++;
+              else if (menoridade === true) criancasMeiaPresentes++;
+              else adultosPresentes++;
             }
           });
         }
@@ -319,9 +313,11 @@ export const PaginaDashboardExecutivo: React.FC = () => {
         const resCriancas = Number(getVal(reserva, 'criancas', 'criancas') || 0);
 
         const qtdAdultos =
-          acompsDaReserva.length > 0 || titular ? Math.max(adultosCalculados, resAdultos) : resAdultos || 1;
+          acompsDaReserva.length > 0 || titular
+            ? Math.max(adultosPresentes, resAdultos + qtdCortesias)
+            : resAdultos || 1;
 
-        const qtdCriancasMeia = acompsDaReserva.length > 0 ? criancasMeiaCalculadas : resCriancas;
+        const qtdCriancasMeia = acompsDaReserva.length > 0 ? criancasMeiaPresentes : resCriancas;
 
         let totalHospedagem = Number(getVal(reserva, 'valortotal', 'valorTotal') || 0);
 
@@ -345,7 +341,8 @@ export const PaginaDashboardExecutivo: React.FC = () => {
               else if (diasLazer >= 4) valorBasePessoa = 950;
             }
           }
-          totalHospedagem = qtdAdultos * valorBasePessoa + qtdCriancasMeia * (valorBasePessoa * 0.5);
+          const adultosPagantes = Math.max(0, qtdAdultos - qtdCortesias);
+          totalHospedagem = adultosPagantes * valorBasePessoa + qtdCriancasMeia * (valorBasePessoa * 0.5);
         }
 
         const statusAtual = String(getVal(reserva, 'statusreserva', 'statusReserva') || '').toUpperCase();
@@ -391,6 +388,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
           hospede: hospedeNome,
           adultos: qtdAdultos,
           criancas: qtdCriancasMeia,
+          qtdCortesias,
           dataEntrada: extrairDataIso(getVal(reserva, 'dataentrada', 'dataEntrada')),
           dataSaida: extrairDataIso(getVal(reserva, 'datasaida', 'dataSaida')),
           totalHospedagem,
@@ -413,7 +411,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
       .sort((a, b) =>
         String(a.quarto || '').localeCompare(String(b.quarto || ''), undefined, { numeric: true, sensitivity: 'base' })
       );
-  }, [reservasFiltradas, consumosFiltrados, pagamentosFiltrados, quartos, pacotes, hospedes, hospedesLive, acompanhantesDb]);
+  }, [reservasFiltradas, consumosFiltrados, pagamentosFiltrados, quartos, pacotes, hospedes, hospedesLive, cadastrosFnrhApi]);
 
   // 4. INDICADORES MACRO EXECUTIVOS
   const analyticsExecutivo = useMemo(() => {
@@ -454,6 +452,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
     const totalSaldosPendentes = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.saldoPendente || 0), 0);
     const totalAdultos = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.adultos || 0), 0);
     const totalCriancas = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.criancas || 0), 0);
+    const totalCortesiasPeriodo = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.qtdCortesias || 0), 0);
     const totalHospedesAtendidos = totalAdultos + totalCriancas;
 
     const totalQuartosFisicos =
@@ -490,6 +489,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
       totalHospedesAtendidos,
       totalAdultos,
       totalCriancas,
+      totalCortesiasPeriodo,
       totalQuartosFisicos,
       taxaOcupacaoEstimada,
       pctHospedagem,
@@ -1045,7 +1045,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
             </div>
             <div className="mt-2 space-y-1">
               <div className="flex justify-between items-center text-sm font-bold text-[#191c1d]">
-                <span>Hóspedes Pagantes:</span>
+                <span>Hóspedes Presentes:</span>
                 <span className="text-[#053d1e]">{analyticsExecutivo.totalHospedesAtendidos}</span>
               </div>
               <div className="flex justify-between items-center text-sm font-bold text-[#191c1d]">
@@ -1056,6 +1056,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
           </div>
           <p className="text-[11px] text-[#717971] font-semibold mt-3 pt-2 border-t border-[#f3f4f6]">
             {analyticsExecutivo.totalAdultos} Adultos (≥12a) / {analyticsExecutivo.totalCriancas} Crianças Meia (6-11a)
+            {analyticsExecutivo.totalCortesiasPeriodo > 0 ? ` • ${analyticsExecutivo.totalCortesiasPeriodo} cortesia(s)` : ''}
           </p>
         </div>
       </div>
@@ -1231,7 +1232,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-[#414941] pt-1">
                 <div>
-                  <strong>Grátis (0 a 5 anos):</strong> 100% isento (não entra na contagem nem no valor).
+                  <strong>Grátis (0 a 5 anos) & Cortesias:</strong> 100% isento na diária (consumos extras cobrados à parte).
                 </div>
                 <div>
                   <strong>Meia-diária (6 a 11 anos):</strong> Paga 50% da diária (contabilizado em Crianças).
@@ -1287,8 +1288,13 @@ export const PaginaDashboardExecutivo: React.FC = () => {
                   {tabelaFiltrada.map((item, idx) => (
                     <tr key={idx} className="hover:bg-[#f8f9fa] transition-colors">
                       <td className="w-16 py-2 px-2 text-center font-bold text-[#053d1e] truncate">{item.quarto}</td>
-                      <td className="min-w-[180px] max-w-[220px] py-2 px-2 font-semibold truncate" title={item.hospede}>
-                        {item.hospede}
+                      <td className="min-w-[180px] max-w-[220px] py-2 px-2 font-semibold" title={item.hospede}>
+                        <span className="block truncate">{item.hospede}</span>
+                        {item.qtdCortesias > 0 && (
+                          <span className="inline-block mt-0.5 text-[9px] font-bold bg-purple-100 text-purple-900 px-1.5 py-0.2 rounded border border-purple-300">
+                            +{item.qtdCortesias} cortesia(s)
+                          </span>
+                        )}
                       </td>
                       <td className="w-12 py-2 px-1.5 text-center font-bold text-[11px] whitespace-nowrap">
                         {item.adultos}

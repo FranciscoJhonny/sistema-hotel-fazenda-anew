@@ -23,7 +23,7 @@ import logoTucanoImg from '../imagens/logo-tucano-transparente.png';
 import { useHotel } from '../contextos/ContextoHotel';
 import { formatarMoeda, formatarData } from '../utilitarios/formatadores';
 import { hospedeService } from '../servicos/api';
-import { obterClienteSupabase } from '../lib/supabaseCliente';
+import { FnrhService } from '../servicos/api/FnrhService';
 import { Hospede } from '../tipos';
 
 type AbaRelatorio = 'QUARTOS' | 'REFEITORIO' | 'FINANCEIRO';
@@ -228,7 +228,7 @@ const calcularIdade = (dataNascStr?: string): number | null => {
 export const PaginaRelatorioFazenda: React.FC = () => {
   const { reservas, quartos, hospedes } = useHotel();
   const [abaAtiva, setAbaAtiva] = useState<AbaRelatorio>('QUARTOS');
-  const [acompanhantesDb, setAcompanhantesDb] = useState<any[]>([]);
+  const [cadastrosFnrhApi, setCadastrosFnrhApi] = useState<any[]>([]);
   const [hospedesLive, setHospedesLive] = useState<Hospede[]>([]);
   const [copiadoWhatsApp, setCopiadoWhatsApp] = useState<boolean>(false);
 
@@ -252,42 +252,28 @@ export const PaginaRelatorioFazenda: React.FC = () => {
   const [dataInicio, setDataInicio] = useState<string>(fdsPadrao.inicio);
   const [dataFim, setDataFim] = useState<string>(fdsPadrao.fim);
 
-  // Carrega acompanhantes do banco de dados (Supabase)
-  const carregarAcompanhantes = useCallback(async () => {
+  // Carrega cadastros FNRH e acompanhantes direto da API .NET (sem depender de RLS do Supabase)
+  const carregarDadosCompletos = useCallback(async () => {
     try {
-      const supabase = obterClienteSupabase();
-      if (!supabase) return;
-
-      const [resAcomp, resFnrhAcomp, resHosp] = await Promise.all([
-        supabase.from('acompanhante').select('*'),
-        supabase.from('cadastro_fnrh_acompanhante').select('*'),
+      const [resFnrh, resHosp] = await Promise.all([
+        FnrhService.listarCadastrosFnrh(),
         hospedeService.listar({ apenasAtivos: true }),
       ]);
 
-      const mapAcomp = new Map<string, any>();
-      (resAcomp.data || []).forEach((item: any) => {
-        const chave = `${(item.nomecompleto || '').trim().toLowerCase()}_${item.reservaid || item.cadastroid}`;
-        mapAcomp.set(chave, item);
-      });
-      (resFnrhAcomp.data || []).forEach((item: any) => {
-        const chave = `${(item.nomecompleto || '').trim().toLowerCase()}_${item.reservaid || item.cadastroid}`;
-        if (!mapAcomp.has(chave)) {
-          mapAcomp.set(chave, item);
-        }
-      });
-
-      setAcompanhantesDb(Array.from(mapAcomp.values()));
+      if (resFnrh.sucesso && Array.isArray(resFnrh.dados)) {
+        setCadastrosFnrhApi(resFnrh.dados);
+      }
       if (resHosp.dados) {
         setHospedesLive(resHosp.dados as Hospede[]);
       }
     } catch (err) {
-      console.warn('[PaginaRelatorioFazenda] Erro ao carregar acompanhantes:', err);
+      console.warn('[PaginaRelatorioFazenda] Erro ao carregar fichas FNRH da API:', err);
     }
   }, []);
 
   useEffect(() => {
-    carregarAcompanhantes();
-  }, [carregarAcompanhantes]);
+    carregarDadosCompletos();
+  }, [carregarDadosCompletos]);
 
   // Mapa consolidado de hóspedes
   const mapaHospedes = useMemo(() => {
@@ -308,24 +294,36 @@ export const PaginaRelatorioFazenda: React.FC = () => {
     });
   }, [reservas, dataInicio, dataFim]);
 
-  // Enriquece as reservas com os acompanhantes e contagens etárias exatas
+  // Enriquece as reservas com TODOS os hóspedes físicos (incluindo cortesias) para a cozinha/refeitório
   const reservasEnriquecidas = useMemo(() => {
     return reservasDoPeriodo.map(reserva => {
       const quarto = quartos?.find(q => String(q.quartoid) === String(reserva.quartoid));
       const titular = mapaHospedes.get(Number(reserva.hospedeid));
-      const idadeTitular = calcularIdade(titular?.datanascimento);
+      const entradaRes = (reserva.dataentrada || '').split('T')[0];
 
-      const acompsDaReserva = acompanhantesDb.filter(
-        a =>
-          (a.reservaid && Number(a.reservaid) === Number(reserva.reservaid)) ||
-          (a.cadastroid && reserva.cadastroid && Number(a.cadastroid) === Number(reserva.cadastroid))
-      );
+      // Localiza a ficha FNRH correspondente a esta reserva
+      const fnrhVinculada = cadastrosFnrhApi.find((f: any) => {
+        if (f.reservaid && Number(f.reservaid) === Number(reserva.reservaid)) return true;
+        if (reserva.cadastroid && Number(f.cadastroid) === Number(reserva.cadastroid)) return true;
+        const fEntrada = (f.dataentrada || '').split('T')[0];
+        if (f.hospedeid && Number(f.hospedeid) === Number(reserva.hospedeid) && fEntrada === entradaRes) return true;
+        return false;
+      });
+
+      const acompsDaReserva: any[] = Array.isArray(fnrhVinculada?.acompanhantes)
+        ? fnrhVinculada.acompanhantes
+        : [];
+
+      const dataNascTitular = fnrhVinculada?.datanascimento || titular?.datanascimento;
+      const idadeTitular = calcularIdade(dataNascTitular);
+      const titularCortesia = Boolean(fnrhVinculada?.titular_cortesia ?? fnrhVinculada?.titularCortesia ?? false);
 
       let adultosCalc = 0;
       let criancasMeiaCalc = 0;
       let criancasGratisCalc = 0;
+      let cortesiasCalc = titularCortesia ? 1 : 0;
 
-      // Titular
+      // Titular (sempre conta fisicamente no refeitório)
       if (idadeTitular !== null) {
         if (idadeTitular >= 12) adultosCalc++;
         else if (idadeTitular >= 6) criancasMeiaCalc++;
@@ -334,8 +332,11 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         adultosCalc++;
       }
 
-      // Acompanhantes
-      acompsDaReserva.forEach(a => {
+      // Acompanhantes (todos contam fisicamente no refeitório, inclusive cortesias)
+      acompsDaReserva.forEach((a: any) => {
+        if (a.cortesia) {
+          cortesiasCalc++;
+        }
         const idade = calcularIdade(a.datanascimento);
         if (idade !== null) {
           if (idade >= 12) adultosCalc++;
@@ -348,11 +349,12 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         }
       });
 
-      const qtdAdultos = (acompsDaReserva.length > 0 || titular)
-        ? Math.max(adultosCalc, Number(reserva.adultos || 0))
-        : Number(reserva.adultos || 1);
+      const temListaAcomp = acompsDaReserva.length > 0;
+      const qtdAdultos = temListaAcomp
+        ? adultosCalc
+        : Math.max(adultosCalc, Number(reserva.adultos || 1) + cortesiasCalc);
 
-      const qtdCriancasMeia = (acompsDaReserva.length > 0)
+      const qtdCriancasMeia = temListaAcomp
         ? criancasMeiaCalc
         : Number(reserva.criancas || 0);
 
@@ -366,21 +368,22 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         ...reserva,
         quartoCodigo: quarto?.codigoidentificador || reserva.quartocodigo || reserva.quartonumero || 'S/N',
         quartoCategoria: quarto?.categoria || 'Standard',
-        titularNome: reserva.hospedenome || titular?.nomecompleto || 'Hóspede',
-        titularTelefone: reserva.hospedetelefone || titular?.telefone || titular?.whatsapp || '',
+        titularNome: reserva.hospedenome || fnrhVinculada?.nomecompleto || titular?.nomecompleto || 'Hóspede',
+        titularTelefone: reserva.hospedetelefone || fnrhVinculada?.telefone || titular?.telefone || titular?.whatsapp || '',
         acompanhantes: acompsDaReserva,
         qtdAdultos,
         qtdCriancasMeia,
         qtdCriancasGratis,
+        qtdCortesias: cortesiasCalc,
         totalPessoas: qtdAdultos + qtdCriancasMeia + qtdCriancasGratis,
         valorTotal,
         valorPago,
         saldoPendente,
       };
     }).sort((a, b) => (a.quartoCodigo || '').localeCompare(b.quartoCodigo || ''));
-  }, [reservasDoPeriodo, quartos, mapaHospedes, acompanhantesDb]);
+  }, [reservasDoPeriodo, quartos, mapaHospedes, cadastrosFnrhApi]);
 
-  // Agrupamento exclusivo por Bloco B, C e D (removido Chalés & Outros)
+  // Agrupamento exclusivo por Bloco B, C e D
   const quartosPorBloco = useMemo(() => {
     const blocos: Record<string, any[]> = {
       'Bloco B': [],
@@ -517,7 +520,6 @@ export const PaginaRelatorioFazenda: React.FC = () => {
       }
     }
 
-    // Cabeçalho Institucional
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(30, 70, 32);
@@ -622,7 +624,8 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           hospedesTexto += '\n' + r.acompanhantes.map((a: any) => {
             const idade = calcularIdade(a.datanascimento);
             const idadeStr = idade !== null ? ` (${idade}a)` : '';
-            return `• ${a.nomecompleto || a.nome}${idadeStr}`;
+            const cortStr = a.cortesia ? ' [Cortesia]' : '';
+            return `• ${a.nomecompleto || a.nome}${idadeStr}${cortStr}`;
           }).join('\n');
         }
 
@@ -677,7 +680,6 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         margin: { top: 10, bottom: 12, left: 8, right: 8 }
       });
     } else {
-      // FINANCEIRO
       const colunas = ['Quarto', 'Hóspede Titular', 'Telefone', 'Total Reserva', 'Já Pago / Sinal', 'Saldo Pendente', 'Status'];
       const body: any[] = [];
 
@@ -800,7 +802,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         }
       `}</style>
 
-      {/* BARRA DE FILTRO DE DATA E BOTÕES DE AÇÃO (OCULTA NA IMPRESSÃO) */}
+      {/* BARRA DE FILTRO DE DATA E BOTÕES DE AÇÃO */}
       <div className="bg-white border border-[#c1c9bf] rounded-2xl p-4 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4 print:hidden">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold text-[#191c1d] flex items-center gap-1.5">
@@ -881,7 +883,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         </div>
       </div>
 
-      {/* NAVEGAÇÃO ENTRE AS 3 ABAS OPERACIONAIS (OCULTA NA IMPRESSÃO) */}
+      {/* NAVEGAÇÃO ENTRE AS 3 ABAS OPERACIONAIS */}
       <div className="flex border-b border-[#c1c9bf] gap-3 print:hidden overflow-x-auto">
         <button
           onClick={() => setAbaAtiva('QUARTOS')}
@@ -917,7 +919,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         </button>
       </div>
 
-      {/* ÁREA DE RELATÓRIO OPERACIONAL / FOLHA DE CAMPO (FOCADA NA IMPRESSÃO) */}
+      {/* ÁREA DE RELATÓRIO OPERACIONAL / FOLHA DE CAMPO */}
       <div
         id="area-relatorio-fazenda"
         className="area-impressao-fazenda bg-white border border-[#c1c9bf] rounded-2xl p-6 shadow-xs print:border-none print:p-0 print:shadow-none"
@@ -934,9 +936,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           </p>
         </div>
 
-        {/* ========================================================================= */}
-        {/* ABA 1: OCUPAÇÃO POR QUARTO (BLOCOS B, C, D)                                */}
-        {/* ========================================================================= */}
+        {/* ABA 1: OCUPAÇÃO POR QUARTO */}
         {abaAtiva === 'QUARTOS' && (
           <div className="space-y-6">
             <div className="overflow-x-auto rounded-xl border border-slate-300">
@@ -952,14 +952,12 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                 <tbody>
                   {Object.entries(quartosPorBloco).map(([bloco, lista]) => (
                     <React.Fragment key={bloco}>
-                      {/* Barra de Título do Bloco */}
                       <tr className="bg-[#1E4620] text-white font-extrabold uppercase text-xs tracking-wider">
                         <td colSpan={4} className="py-2 px-3">
                           {bloco} ({lista.filter(i => i.ocupado).length} Ocupados / {lista.length} Total)
                         </td>
                       </tr>
 
-                      {/* Lista de Quartos do Bloco */}
                       {lista.map((item, qIdx) => {
                         const listaReservas = item.reservas && item.reservas.length > 0
                           ? item.reservas
@@ -1066,14 +1064,12 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           </div>
         )}
 
-        {/* ========================================================================= */}
-        {/* ABA 2: RELAÇÃO GERAL / REFEITÓRIO (MODELO IMAGEM 2)                       */}
-        {/* ========================================================================= */}
+        {/* ABA 2: RELAÇÃO GERAL / REFEITÓRIO */}
         {abaAtiva === 'REFEITORIO' && (
           <div className="space-y-4">
             <div className="p-3 bg-[#f8f9fa] border border-[#c1c9bf] rounded-xl text-xs space-y-1 print:hidden">
               <p className="font-bold text-[#191c1d] flex items-center gap-1.5">
-                <Info className="w-4 h-4 text-[#053d1e]" /> Regras de Ocupação do Refeitório:
+                <Info className="w-4 h-4 text-[#053d1e]" /> Regras de Ocupação do Refeitório (inclui cortesias):
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[#414941] text-[11px]">
                 <div><strong>Adultos (≥ 12 anos):</strong> Refeição integral (100%).</div>
@@ -1107,13 +1103,21 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                       </td>
 
                       <td className="py-2 px-3 border-r border-slate-200">
-                        <div className="font-bold text-[#191c1d]">{r.titularNome}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-[#191c1d]">{r.titularNome}</span>
+                          {r.qtdCortesias > 0 && (
+                            <span className="text-[10px] font-bold bg-purple-100 text-purple-900 px-1.5 py-0.5 rounded border border-purple-300">
+                              +{r.qtdCortesias} cortesia(s) incluída(s)
+                            </span>
+                          )}
+                        </div>
                         {r.acompanhantes && r.acompanhantes.length > 0 && (
                           <div className="text-[11px] text-slate-600 mt-0.5">
                             {r.acompanhantes.map((a: any) => {
                               const idade = calcularIdade(a.datanascimento);
                               const idadeStr = idade !== null ? ` (${idade}a)` : '';
-                              return `${a.nomecompleto || a.nome}${idadeStr}`;
+                              const cortStr = a.cortesia ? ' [Cortesia]' : '';
+                              return `${a.nomecompleto || a.nome}${idadeStr}${cortStr}`;
                             }).join(', ')}
                           </div>
                         )}
@@ -1172,9 +1176,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           </div>
         )}
 
-        {/* ========================================================================= */}
-        {/* ABA 3: VALORES A RECEBER (MODELO IMAGEM 3)                                */}
-        {/* ========================================================================= */}
+        {/* ABA 3: VALORES A RECEBER */}
         {abaAtiva === 'FINANCEIRO' && (
           <div className="space-y-4">
             <div className="overflow-x-auto rounded-xl border border-slate-300">
