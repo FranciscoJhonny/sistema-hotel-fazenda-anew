@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CreditCard, X, Users, Bed, LoaderCircle, Sun, Calendar, Coffee } from 'lucide-react';
+import { CreditCard, X, Users, Bed, LoaderCircle, Sun, Calendar, Coffee, Gift } from 'lucide-react';
 import { useHotel } from '../../contextos/ContextoHotel';
 import { Quarto, Pacote, FormaPagamento } from '../../tipos';
 import {
@@ -11,7 +11,6 @@ import {
   formatarHorarioParaTimeSpan,
 } from '../../utilitarios/formatadores';
 import { FnrhService } from '../../servicos/api/FnrhService';
-import { obterClienteSupabase } from '../../lib/supabaseCliente';
 
 interface ModalReservaRapidaProps {
   aberto: boolean;
@@ -38,7 +37,8 @@ const calcularValorReserva = (
   adultos: number,
   criancas: number,
   idadesCriancas: number[],
-  incluirCafeManha: boolean = false
+  incluirCafeManha: boolean = false,
+  qtdCortesias: number = 0
 ) => {
   if (!pacote) {
     return {
@@ -64,7 +64,7 @@ const calcularValorReserva = (
 
   if (adultos > 0) {
     valorAdultosTotal = adultos * valorPorPessoa;
-    detalhes.push(`${adultos} adulto(s) x ${formatarMoeda(valorPorPessoa)} = ${formatarMoeda(valorAdultosTotal)}`);
+    detalhes.push(`${adultos} adulto(s) pagante(s) x ${formatarMoeda(valorPorPessoa)} = ${formatarMoeda(valorAdultosTotal)}`);
   }
 
   if (criancas > 0) {
@@ -93,6 +93,10 @@ const calcularValorReserva = (
         valor: valorCrianca,
       });
     }
+  }
+
+  if (qtdCortesias > 0) {
+    detalhes.push(`${qtdCortesias} cortesia(s): GRÁTIS (R$ 0,00)`);
   }
 
   const valorCafeManha = incluirCafeManha ? 50 : 0;
@@ -143,6 +147,8 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
 
   const [adultos, setAdultos] = useState<number>(modoDayUse ? 1 : 2);
   const [criancas, setCriancas] = useState<number>(0);
+  const [qtdCortesiasFnrh, setQtdCortesiasFnrh] = useState<number>(0);
+  const [nomesCortesiasFnrh, setNomesCortesiasFnrh] = useState<string[]>([]);
 
   const [idadesCriancas, setIdadesCriancas] = useState<number[]>([]);
   const [pacoteId, setPacoteId] = useState<string>('');
@@ -184,7 +190,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   const hospedeSelecionado = hospedes.find((h) => String(h.hospedeid) === hospedeId) || null;
   const pacotesAtivos = pacotes.filter((p) => p.ativo !== false);
 
-  const capacidadeMaxCriancas = 10;
+  const capacidadeMaxCriancas = 30;
 
   useEffect(() => {
     if (!erro) return;
@@ -194,12 +200,15 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     return () => clearTimeout(timer);
   }, [erro]);
 
+  // 1. Inicializa com dados vindos da FNRH (sessionStorage)
   useEffect(() => {
     if (aberto && (dataSelecionada || modoDayUse)) {
       let hospedePre = '';
       let cadastroidPre: number | null = null;
       let adultosPre = modoDayUse ? 1 : 2;
       let criancasPre = 0;
+      let cortesiasPre = 0;
+      let nomesCortesiasPre: string[] = [];
       let dataReservaPre = dataSelecionada || hoje;
       let entradaPre = dataSelecionada || hoje;
       let saidaPre: string | null = null;
@@ -218,13 +227,17 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
             if (parsed.hospedeid) hospedePre = String(parsed.hospedeid);
             if (parsed.datareserva) dataReservaPre = parsed.datareserva;
 
-              if (parsed.adultos) adultosPre = Number(parsed.adultos);
-              if (parsed.criancas !== undefined) criancasPre = Number(parsed.criancas);
-              if (parsed.idades_criancas && Array.isArray(parsed.idades_criancas)) {
-                idadesCriancasPre = parsed.idades_criancas
-                  .map(Number)
-                  .filter((id: number) => id >= 0 && id <= 11);
-              }
+            if (parsed.adultos !== undefined) adultosPre = Number(parsed.adultos);
+            if (parsed.criancas !== undefined) criancasPre = Number(parsed.criancas);
+            if (parsed.cortesias !== undefined) cortesiasPre = Number(parsed.cortesias);
+            if (Array.isArray(parsed.nomes_cortesias)) {
+              nomesCortesiasPre = parsed.nomes_cortesias;
+            }
+            if (parsed.idades_criancas && Array.isArray(parsed.idades_criancas)) {
+              idadesCriancasPre = parsed.idades_criancas
+                .map(Number)
+                .filter((id: number) => id >= 0 && id <= 11);
+            }
 
             if (parsed.dataentrada) entradaPre = parsed.dataentrada;
             if (parsed.datasaida) saidaPre = parsed.datasaida;
@@ -246,8 +259,18 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       setDataReserva(dataReservaPre);
       setAdultos(adultosPre);
       setCriancas(idadesCriancasPre.length > 0 ? idadesCriancasPre.length : criancasPre);
+      setQtdCortesiasFnrh(cortesiasPre);
+      setNomesCortesiasFnrh(nomesCortesiasPre);
       setIdadesCriancas(idadesCriancasPre);
-      setObservacoes('');
+
+      if (nomesCortesiasPre.length > 0) {
+        setObservacoes(`Cortesia (${nomesCortesiasPre.length}): ${nomesCortesiasPre.join(', ')}`);
+      } else if (cortesiasPre > 0) {
+        setObservacoes(`Cortesia aplicada para ${cortesiasPre} hóspede(s).`);
+      } else {
+        setObservacoes('');
+      }
+
       setPreReserva(false);
       setValorPago(valorPagoPre);
       setValorPagoTexto(valorPagoTextoPre);
@@ -255,7 +278,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       setIncluirCafeManha(false);
       setErro(null);
       setFormaPagamento(configuracoes?.formapagamentopadrao || 'PIX');
-
       setDataEntrada(entradaPre);
 
       if (modoDayUse) {
@@ -290,6 +312,75 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     }
   }, [aberto, dataSelecionada, modoDayUse]);
 
+  // 2. Busca sempre os dados atualizados direto da API .NET quando vier de um cadastroidFnrh
+  useEffect(() => {
+    const sincronizarFnrhDaApi = async () => {
+      if (!aberto || !cadastroidFnrh) return;
+      try {
+        const res = await FnrhService.listarCadastrosFnrh();
+        if (!res.sucesso || !Array.isArray(res.dados)) return;
+
+        const cad: any = res.dados.find((c: any) => Number(c.cadastroid) === Number(cadastroidFnrh));
+        if (!cad) return;
+
+        const titCortesia = Boolean(cad.titular_cortesia ?? cad.titularCortesia ?? false);
+        const nomesCortesia: string[] = [];
+        if (titCortesia && cad.nomecompleto) {
+          nomesCortesia.push(`${String(cad.nomecompleto).trim().toUpperCase()} (Titular)`);
+        }
+
+        let qtdAdultosAcomps = 0;
+        let qtdCortesiasAcomps = 0;
+        const idadesCriancasCalc: number[] = [];
+
+        if (Array.isArray(cad.acompanhantes)) {
+          cad.acompanhantes.forEach((a: any) => {
+            if (a.cortesia) {
+              qtdCortesiasAcomps++;
+              if (a.nomecompleto) {
+                nomesCortesia.push(String(a.nomecompleto).trim().toUpperCase());
+              }
+              return;
+            }
+            if (a.datanascimento) {
+              const age = calcularIdadeNumerica(a.datanascimento);
+              if (age >= 12) {
+                qtdAdultosAcomps++;
+              } else if (age >= 0 && age <= 11) {
+                idadesCriancasCalc.push(age);
+              }
+            } else if (a.menoridade) {
+              idadesCriancasCalc.push(6);
+            } else {
+              qtdAdultosAcomps++;
+            }
+          });
+        }
+
+        const totalAdultosPagantes = Math.max(0, (titCortesia ? 0 : 1) + qtdAdultosAcomps);
+        const totalCortesias = (titCortesia ? 1 : 0) + qtdCortesiasAcomps;
+
+        setAdultos(totalAdultosPagantes);
+        setIdadesCriancas(idadesCriancasCalc);
+        setCriancas(idadesCriancasCalc.length);
+        setQtdCortesiasFnrh(totalCortesias);
+        setNomesCortesiasFnrh(nomesCortesia);
+
+        if (nomesCortesia.length > 0) {
+          const textoCortesia = `Cortesia (${nomesCortesia.length}): ${nomesCortesia.join(', ')}`;
+          setObservacoes((prev) => {
+            const limpo = prev.replace(/Cortesia \(\d+\):[^\n]*/g, '').trim();
+            return limpo ? `${limpo}\n${textoCortesia}` : textoCortesia;
+          });
+        }
+      } catch (e) {
+        console.warn('Aviso ao sincronizar FNRH na modal de reserva:', e);
+      }
+    };
+
+    sincronizarFnrhDaApi();
+  }, [aberto, cadastroidFnrh]);
+
   useEffect(() => {
     if (modoDayUse && pacotesAtivos.length > 0) {
       const pDayUse = pacotesAtivos.find(
@@ -300,75 +391,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       }
     }
   }, [modoDayUse, pacotesAtivos, pacoteId]);
-
-  useEffect(() => {
-    const carregarOcupantesDoBanco = async () => {
-      if (!aberto || (!hospedeId && !cadastroidFnrh)) return;
-
-      const cliente = obterClienteSupabase();
-      if (!cliente) return;
-
-      try {
-        let qtdAdultosAcomps = 0;
-        let idadesCriancasCalc: number[] = [];
-
-        if (cadastroidFnrh) {
-          const { data: acompsFnrh } = await cliente
-            .from('cadastro_fnrh_acompanhante')
-            .select('datanascimento')
-            .eq('cadastroid', cadastroidFnrh);
-
-          if (acompsFnrh && acompsFnrh.length > 0) {
-            acompsFnrh.forEach((a: any) => {
-              if (a.datanascimento) {
-                const age = calcularIdadeNumerica(a.datanascimento);
-                if (age >= 12) {
-                  qtdAdultosAcomps++;
-                } else if (age >= 0 && age <= 11) {
-                  idadesCriancasCalc.push(age);
-                }
-              } else {
-                qtdAdultosAcomps++;
-              }
-            });
-          }
-        } else if (hospedeId) {
-          const { data: acompsOficial } = await cliente
-            .from('acompanhante')
-            .select('datanascimento')
-            .eq('hospedeid', Number(hospedeId));
-
-          if (acompsOficial && acompsOficial.length > 0) {
-            acompsOficial.forEach((a: any) => {
-              if (a.datanascimento) {
-                const age = calcularIdadeNumerica(a.datanascimento);
-                if (age >= 12) {
-                  qtdAdultosAcomps++;
-                } else if (age >= 0 && age <= 11) {
-                  idadesCriancasCalc.push(age);
-                }
-              } else {
-                qtdAdultosAcomps++;
-              }
-            });
-          }
-        }
-
-        if (cadastroidFnrh || (hospedeId && (qtdAdultosAcomps > 0 || idadesCriancasCalc.length > 0))) {
-          const totalAdultos = Math.max(1, 1 + qtdAdultosAcomps);
-          setAdultos(totalAdultos);
-          setCriancas(idadesCriancasCalc.length);
-          setIdadesCriancas(idadesCriancasCalc);
-        } else if (hospedeId && adultos < 1) {
-          setAdultos(1);
-        }
-      } catch (e) {
-        console.warn('Aviso ao carregar ocupantes:', e);
-      }
-    };
-
-    carregarOcupantesDoBanco();
-  }, [aberto, hospedeId, cadastroidFnrh, dataEntrada, modoDayUse]);
 
   useEffect(() => {
     if (!pacoteSelecionado || !dataEntrada) return;
@@ -417,15 +439,17 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     }
   };
 
-  useEffect(() => {
+  const handleAlterarQtdCriancas = (novaQtd: number) => {
+    setCriancas(novaQtd);
+    setErro(null);
     setIdadesCriancas((prev) => {
-      const next = Array.from({ length: criancas }, (_, index) => {
-        const val = prev[index] ?? 5;
-        return Math.min(11, Math.max(0, val));
-      });
-      return next;
+      if (novaQtd > prev.length) {
+        const extras = Array.from({ length: novaQtd - prev.length }, () => 5);
+        return [...prev, ...extras];
+      }
+      return prev.slice(0, novaQtd);
     });
-  }, [criancas]);
+  };
 
   const valorCalculado = useMemo(
     () => calcularValorReserva(
@@ -433,9 +457,10 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       adultos,
       criancas,
       idadesCriancas,
-      eDayUse && incluirCafeManha
+      eDayUse && incluirCafeManha,
+      qtdCortesiasFnrh
     ),
-    [pacoteSelecionado, adultos, criancas, idadesCriancas, eDayUse, incluirCafeManha]
+    [pacoteSelecionado, adultos, criancas, idadesCriancas, eDayUse, incluirCafeManha, qtdCortesiasFnrh]
   );
 
   const valorMinimoEntrada = valorCalculado.entrada;
@@ -488,10 +513,10 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       return;
     }
 
-    if (adultos < 1) {
+    if (adultos < 1 && qtdCortesiasFnrh === 0) {
       setErro('Selecione pelo menos 1 adulto para realizar a reserva.');
       return;
-    }    
+    }
 
     if (criancas > capacidadeMaxCriancas) {
       setErro(`A quantidade de crianças não pode ultrapassar ${capacidadeMaxCriancas}.`);
@@ -549,7 +574,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
         criancas: criancas,
         dataentrada: dataEntrada,
         datasaida: modoDayUse ? dataEntrada : dataSaida,
-        // Aplicação do formatador para compatibilidade com System.TimeSpan do C#
         horarioprevistochegada: formatarHorarioParaTimeSpan(configuracoes.checkintime || '09:00'),
         horarioprevistosaida: formatarHorarioParaTimeSpan(modoDayUse ? '17:00' : (configuracoes.checkouttime || '12:00')),
         tipoatendimento: modoDayUse ? 'DAY_USE' : tipoAtendimento,
@@ -566,6 +590,11 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
             if (!obs.includes(tagCafe)) {
               obs = obs ? `${obs}\n${tagCafe}` : tagCafe;
             }
+          }
+          if (qtdCortesiasFnrh > 0 && !obs.toLowerCase().includes('cortesia')) {
+            const listaNomes = nomesCortesiasFnrh.length > 0 ? `: ${nomesCortesiasFnrh.join(', ')}` : '';
+            const tagCortesia = `[Cortesia (${qtdCortesiasFnrh})${listaNomes} - R$ 0,00]`;
+            obs = obs ? `${obs}\n${tagCortesia}` : tagCortesia;
           }
           return obs;
         })(),
@@ -592,6 +621,8 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       setHospedeId('');
       setAdultos(2);
       setCriancas(0);
+      setQtdCortesiasFnrh(0);
+      setNomesCortesiasFnrh([]);
       setIdadesCriancas([]);
       setObservacoes('');
       setValorPago(0);
@@ -750,9 +781,16 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
 
             {/* Ocupantes */}
             <div className="mt-4 pt-4 border-t border-[#e5e7eb]">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#717971] mb-3 flex items-center gap-1">
-                <Users className="w-3.5 h-3.5" /> Ocupantes
-              </p>
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#717971] flex items-center gap-1">
+                  <Users className="w-3.5 h-3.5" /> Ocupantes Pagantes
+                </p>
+                {qtdCortesiasFnrh > 0 && (
+                  <span className="text-[10px] font-bold bg-purple-100 text-purple-900 px-2 py-0.5 rounded-full border border-purple-300">
+                    +{qtdCortesiasFnrh} Cortesia(s)
+                  </span>
+                )}
+              </div>
               
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-xs font-semibold text-[#191c1d]">
@@ -769,7 +807,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                     disabled={enviando}
                     className="w-full rounded-lg border border-[#c1c9bf] bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#053d1e]/20 font-bold text-[#191c1d] disabled:bg-gray-100 disabled:cursor-not-allowed"
                   >
-                    {Array.from({ length: 11 }, (_, i) => i).map((val) => (
+                    {Array.from({ length: 61 }, (_, i) => i).map((val) => (
                       <option key={val} value={val}>{val}</option>
                     ))}
                   </select>
@@ -779,15 +817,11 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                   <span>Cri. (0 a 11 anos)</span>
                   <select
                     value={criancas}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setCriancas(val);
-                      setErro(null);
-                    }}
+                    onChange={(e) => handleAlterarQtdCriancas(Number(e.target.value))}
                     disabled={enviando}
                     className="w-full rounded-lg border border-[#c1c9bf] bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#053d1e]/20 font-bold text-[#191c1d] disabled:bg-gray-100 disabled:cursor-not-allowed"
                   >
-                    {Array.from({ length: 11 }, (_, i) => i).map((val) => (
+                    {Array.from({ length: 31 }, (_, i) => i).map((val) => (
                       <option key={val} value={val}>{val}</option>
                     ))}
                   </select>
@@ -980,6 +1014,28 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </div>
             </div>
 
+            {/* Card Nominal de Cortesias Aplicadas */}
+            {qtdCortesiasFnrh > 0 && (
+              <div className="rounded-2xl border border-purple-300 bg-purple-50/80 p-3.5 text-xs text-purple-950 space-y-1.5">
+                <div className="flex items-center justify-between font-bold text-purple-900">
+                  <span className="flex items-center gap-1.5">
+                    <Gift className="w-4 h-4 text-purple-700" />
+                    Cortesias Individuais ({qtdCortesiasFnrh})
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-purple-200/80 text-purple-950 text-[10px]">
+                    Isento (R$ 0,00)
+                  </span>
+                </div>
+                {nomesCortesiasFnrh.length > 0 && (
+                  <ul className="list-disc list-inside text-[11px] text-purple-900 space-y-0.5 pt-1">
+                    {nomesCortesiasFnrh.map((nome, i) => (
+                      <li key={i} className="font-semibold">{nome}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             {/* Resumo Financeiro */}
             <div className="rounded-2xl border border-[#c1c9bf] bg-[#f8f9fa] p-4">
               <div className="mb-3 flex items-center gap-2 text-sm font-bold text-[#191c1d]">
@@ -997,7 +1053,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                   <strong>{pacoteSelecionado?.nome || 'Não selecionado'}</strong>
                 </div>
                 <div className="flex justify-between gap-2 border-b border-[#e5e7eb] pb-1">
-                  <span>Adultos:</span>
+                  <span>Adultos Pagantes:</span>
                   <strong>
                     {adultos} x {formatarMoeda(valorCalculado.valorBase)} = {formatarMoeda(valorCalculado.valorAdultos)}
                   </strong>
@@ -1010,6 +1066,12 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                         ? `${valorCalculado.qtdCriancasMeia} x ${formatarMoeda(valorCalculado.valorBase * 0.5)} = ${formatarMoeda(valorCalculado.valorCriancas)}`
                         : `${formatarMoeda(0)} (Isento)`}
                     </strong>
+                  </div>
+                )}
+                {qtdCortesiasFnrh > 0 && (
+                  <div className="flex justify-between gap-2 border-b border-[#e5e7eb] pb-1 text-xs text-purple-900 bg-purple-50/80 px-2 py-1 rounded">
+                    <span className="font-semibold">Cortesias Aplicadas:</span>
+                    <strong>{qtdCortesiasFnrh} pessoa(s) • R$ 0,00</strong>
                   </div>
                 )}
                 {eDayUse && incluirCafeManha && (
@@ -1050,7 +1112,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               <textarea
                 value={observacoes}
                 onChange={(e) => setObservacoes(e.target.value)}
-                rows={2}
+                rows={3}
                 placeholder="Observações da reserva"
                 disabled={enviando}
                 className="w-full rounded-lg border border-[#c1c9bf] bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#053d1e]/20 disabled:bg-gray-100 disabled:cursor-not-allowed"

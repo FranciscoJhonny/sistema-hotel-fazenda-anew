@@ -48,10 +48,6 @@ if (typeof window !== 'undefined') {
   obterLogoBase64();
 }
 
-/**
- * Remove emojis e símbolos fora do padrão Latin-1 para evitar
- * espaçamento duplo e corte de linha na fonte padrão do jsPDF.
- */
 const limparEmojisParaPdf = (texto: string): string =>
   texto
     .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, '')
@@ -71,8 +67,8 @@ export interface DadosVoucherInput {
 }
 
 /**
- * Gera e realiza o download do Voucher de Confirmação de Reserva / Recibo do Sinal
- * em 1 página A4 oficial do Hotel Fazenda Anew.
+- Gera e realiza o download do Voucher de Confirmação de Reserva / Recibo do Sinal
+- em 1 página A4 oficial do Hotel Fazenda Anew.
  */
 export async function exportarVoucherReservaPdf({
   cadastro,
@@ -225,13 +221,21 @@ export async function exportarVoucherReservaPdf({
   // =========================================================================
   // 3. COMPOSIÇÃO DE HÓSPEDES & VALORES INDIVIDUAIS
   // =========================================================================
+  const titularEhCortesia = Boolean(
+    (cadastro as any).titular_cortesia ?? (cadastro as any).titularCortesia ?? false
+  );
+
   const tarifaTitular = calcularTarifaHospede(
     cadastro.datanascimento,
     false,
     cadastro.dataentrada,
     cadastro.datasaida,
-    pacotes
+    pacotes,
+    titularEhCortesia
   );
+
+  const corTarifaTitular: [number, number, number] =
+    tarifaTitular.tipo === 'CORTESIA' ? [107, 33, 168] : [5, 61, 30];
 
   let somaTotalCalculada = tarifaTitular.valor;
   const linhasHospedes: any[] = [
@@ -239,31 +243,39 @@ export async function exportarVoucherReservaPdf({
       { content: 'Titular', styles: { fontStyle: 'bold', halign: 'center', fillColor: [244, 249, 245] } },
       { content: (cadastro.nomecompleto || '').toUpperCase(), styles: { fontStyle: 'bold' } },
       { content: cadastro.datanascimento ? calcularIdade(cadastro.datanascimento) : 'Adulto', styles: { halign: 'center' } },
-      { content: tarifaTitular.tipoTexto, styles: { halign: 'center', fontStyle: 'bold', textColor: [5, 61, 30] } },
-      { content: formatarMoeda(tarifaTitular.valor), styles: { halign: 'right', fontStyle: 'bold' } },
+      { content: tarifaTitular.tipoTexto, styles: { halign: 'center', fontStyle: 'bold', textColor: corTarifaTitular } },
+      { content: formatarMoeda(tarifaTitular.valor), styles: { halign: 'right', fontStyle: 'bold', textColor: corTarifaTitular } },
     ],
   ];
 
   if (cadastro.acompanhantes && cadastro.acompanhantes.length > 0) {
-    cadastro.acompanhantes.forEach((acomp, idx) => {
+    cadastro.acompanhantes.forEach((acomp: any, idx: number) => {
+      const acompCortesia = Boolean(acomp.cortesia ?? false);
       const tarifa = calcularTarifaHospede(
         acomp.datanascimento,
         acomp.menoridade,
         cadastro.dataentrada,
         cadastro.datasaida,
-        pacotes
+        pacotes,
+        acompCortesia
       );
       somaTotalCalculada += tarifa.valor;
 
       const corTarifa: [number, number, number] =
-        tarifa.tipo === 'MEIA' ? [180, 83, 9] : tarifa.tipo === 'GRATIS' ? [29, 78, 216] : [5, 61, 30];
+        tarifa.tipo === 'CORTESIA'
+          ? [107, 33, 168]
+          : tarifa.tipo === 'MEIA'
+          ? [180, 83, 9]
+          : tarifa.tipo === 'GRATIS'
+          ? [29, 78, 216]
+          : [5, 61, 30];
 
       linhasHospedes.push([
         { content: `Acomp. #${idx + 1}`, styles: { halign: 'center', textColor: [100, 110, 100] } },
         { content: (acomp.nomecompleto || '').toUpperCase() },
         { content: acomp.datanascimento ? calcularIdade(acomp.datanascimento) : (acomp.menoridade ? 'Menor' : 'Adulto'), styles: { halign: 'center' } },
         { content: tarifa.tipoTexto, styles: { halign: 'center', fontStyle: 'bold', textColor: corTarifa } },
-        { content: formatarMoeda(tarifa.valor), styles: { halign: 'right' } },
+        { content: formatarMoeda(tarifa.valor), styles: { halign: 'right', textColor: corTarifa } },
       ]);
     });
   }

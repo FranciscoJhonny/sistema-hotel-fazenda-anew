@@ -9,6 +9,7 @@ import {
   Edit2,
   FileDown,
   FileText,
+  Gift,
   LoaderCircle,
   Plus,
   Save,
@@ -75,7 +76,7 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
   const [gerandoVoucher, setGerandoVoucher] = useState(false);
   const [modoEdicao, setModoEdicao] = useState(false);
   const [cadastroAtual, setCadastroAtual] = useState<CadastroFnrh | null>(cadastro);
-  const [dadosEditados, setDadosEditados] = useState<Partial<CadastroFnrh>>({});
+  const [dadosEditados, setDadosEditados] = useState<any>({});
   const [acompanhantesEditados, setAcompanhantesEditados] = useState<any[]>([]);
   const [salvando, setSalvando] = useState(false);
   const [erroEdicao, setErroEdicao] = useState<string | null>(null);
@@ -86,6 +87,7 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
       const dEntrada = (cadastro as any).dataentrada || (cadastro as any).dataEntrada;
       const dSaida = (cadastro as any).datasaida || (cadastro as any).dataSaida;
       const dNasc = (cadastro as any).datanascimento || (cadastro as any).dataNascimento;
+      const titCortesia = Boolean((cadastro as any).titular_cortesia ?? (cadastro as any).titularCortesia ?? false);
 
       setCadastroAtual(cadastro);
       setDadosEditados({
@@ -94,6 +96,8 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
         dataentrada: formatarParaInputDate(dEntrada),
         datasaida: formatarParaInputDate(dSaida),
         datanascimento: formatarParaInputDate(dNasc),
+        titular_cortesia: titCortesia,
+        titularCortesia: titCortesia,
       });
 
       setAcompanhantesEditados(
@@ -102,6 +106,7 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
               ...a,
               nomecompleto: a.nomecompleto ? String(a.nomecompleto).toUpperCase() : '',
               datanascimento: formatarParaInputDate(a.datanascimento || a.dataNascimento),
+              cortesia: Boolean(a.cortesia ?? false),
             }))
           : []
       );
@@ -120,7 +125,6 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
     reservaVinculada
   );
 
-  // Permite emitir/reimprimir o Voucher se o sinal já foi confirmado ou se a reserva já foi criada
   const podeEmitirVoucher = Boolean(
     jaPossuiReserva ||
     c.status === 'LIBERADA_PARA_RESERVA' ||
@@ -137,14 +141,61 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
   const preenchido = Boolean((dadosEditados.nomecompleto || c.nomecompleto) && (dadosEditados.cpf || c.cpf) && c.declaracao_aceita);
   const podeEditar = c.status === 'AGUARDANDO_PAGAMENTO';
 
-  // Tarifa individual do Hóspede Titular
-  const tarifaTitular = calcularTarifaHospede(
+  // Verifica se titular está marcado como cortesia
+  const titularEhCortesia = Boolean(
+    dadosEditados.titular_cortesia ??
+    dadosEditados.titularCortesia ??
+    (c as any).titular_cortesia ??
+    (c as any).titularCortesia ??
+    false
+  );
+
+  // Tarifa individual do Hóspede Titular (considerando cortesia)
+  const tarifaTitularBase = calcularTarifaHospede(
     dadosEditados.datanascimento || c.datanascimento,
     false,
     dadosEditados.dataentrada || c.dataentrada,
     dadosEditados.datasaida || c.datasaida,
     pacotes
   );
+
+  const tarifaTitular = titularEhCortesia
+    ? {
+        ...tarifaTitularBase,
+        tipoTexto: 'Cortesia (0%)',
+        valor: 0,
+        badgeClasse: 'bg-purple-50 text-purple-800 border-purple-300',
+      }
+    : tarifaTitularBase;
+
+  // Calcula total considerando cortesias individuais
+  const listaAcompAtual = modoEdicao
+    ? acompanhantesEditados
+    : ((c.acompanhantes && c.acompanhantes.length > 0) ? c.acompanhantes : acompanhantesEditados);
+
+  const { totalComCortesias, qtdCortesias, valorAbonadoCortesias } = (() => {
+    let soma = tarifaTitular.valor;
+    let qtdCort = titularEhCortesia ? 1 : 0;
+    let abonado = titularEhCortesia ? tarifaTitularBase.valor : 0;
+
+    listaAcompAtual.forEach((acomp: any) => {
+      const baseAcomp = calcularTarifaHospede(
+        acomp.datanascimento,
+        acomp.menoridade,
+        dadosEditados.dataentrada || c.dataentrada,
+        dadosEditados.datasaida || c.datasaida,
+        pacotes
+      );
+      if (acomp.cortesia) {
+        qtdCort++;
+        abonado += baseAcomp.valor;
+      } else {
+        soma += baseAcomp.valor;
+      }
+    });
+
+    return { totalComCortesias: soma, qtdCortesias: qtdCort, valorAbonadoCortesias: abonado };
+  })();
 
   const handleCopiar = async () => {
     try {
@@ -165,7 +216,7 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
         reservaVinculada,
         pacotes,
         quartos,
-        valorTotalSugerido,
+        totalComCortesias,
         pacoteSugerido
       );
     } catch (e) {
@@ -183,7 +234,7 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
         ? ({
             ...c,
             ...dadosEditados,
-            acompanhantes: acompanhantesEditados.length > 0 ? acompanhantesEditados : c.acompanhantes,
+            acompanhantes: listaAcompAtual,
           } as CadastroFnrh)
         : c;
 
@@ -192,7 +243,7 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
         reservaVinculada,
         pacotes,
         quartos,
-        valorTotalOverride: valorTotalSugerido,
+        valorTotalOverride: totalComCortesias,
         pacoteSugerido,
       });
     } catch (e) {
@@ -243,7 +294,6 @@ Qualquer dúvida estamos à disposição!`;
     return <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-orange-50 text-orange-700 border border-orange-200">Aguardando Preenchimento do Hóspede</span>;
   };
 
-  // Handlers de data integrados com a classe Validate
   const handleAlterarDataEntrada = (novaEntrada: string) => {
     const dataSaidaAtual = formatarParaInputDate(dadosEditados.datasaida || (c as any).datasaida || (c as any).dataSaida);
     const dataSaidaAjustada = Validate.ajustarDataFimSeNecessario(novaEntrada, dataSaidaAtual);
@@ -281,7 +331,6 @@ Qualquer dúvida estamos à disposição!`;
     const dEntradaValidar = formatarParaInputDate(dadosEditados.dataentrada || (c as any).dataentrada || (c as any).dataEntrada);
     const dSaidaValidar = formatarParaInputDate(dadosEditados.datasaida || (c as any).datasaida || (c as any).dataSaida);
 
-    // 1. Valida o período usando Validate
     const validacaoDatas = Validate.periodoDatas(dEntradaValidar, dSaidaValidar, {
       permitirMesmoDia: true,
       exigirAmbas: false,
@@ -294,7 +343,6 @@ Qualquer dúvida estamos à disposição!`;
       return;
     }
 
-    // 2. Valida e-mail e telefone se informados
     const validacaoEmail = Validate.email(dadosEditados.email);
     if (!validacaoEmail.valido) {
       setErroEdicao(validacaoEmail.mensagem || 'E-mail inválido.');
@@ -315,14 +363,19 @@ Qualquer dúvida estamos à disposição!`;
       ? String(dadosEditados.nomecompleto).trim().toUpperCase()
       : '';
 
-    const dadosParaSalvar: Partial<CadastroFnrh> = {
+    const flagTitularCortesia = Boolean(dadosEditados.titular_cortesia);
+
+    const dadosParaSalvar: any = {
       ...dadosEditados,
       nomecompleto: nomeTitularFormatado,
+      titular_cortesia: flagTitularCortesia,
+      titularCortesia: flagTitularCortesia,
     };
 
     const acompanhantesParaSalvar = acompanhantesEditados.map((a) => ({
       ...a,
       nomecompleto: a.nomecompleto ? String(a.nomecompleto).trim().toUpperCase() : '',
+      cortesia: Boolean(a.cortesia),
     }));
 
     const res = await FnrhService.atualizarCadastroFnrh(
@@ -339,16 +392,16 @@ Qualquer dúvida estamos à disposição!`;
       return;
     }
 
-    const cadastroAtualizado: CadastroFnrh = {
+    const cadastroAtualizado: any = {
       ...c,
       ...dadosParaSalvar,
       acompanhantes: acompanhantesParaSalvar,
-    } as CadastroFnrh;
+    };
 
     setCadastroAtual(cadastroAtualizado);
     setDadosEditados({ ...cadastroAtualizado });
     setAcompanhantesEditados(acompanhantesParaSalvar.map((a) => ({ ...a })));
-    setSucessoEdicao('Ficha FNRH atualizada com sucesso!');
+    setSucessoEdicao('Ficha FNRH e cortesias atualizadas com sucesso!');
     setModoEdicao(false);
 
     try {
@@ -372,6 +425,7 @@ Qualquer dúvida estamos à disposição!`;
         datanascimento: '',
         cpfresponsavel: '',
         observacoes: '',
+        cortesia: false,
       },
     ]);
   };
@@ -450,7 +504,7 @@ Qualquer dúvida estamos à disposição!`;
               <button
                 type="button"
                 onClick={() => setModoEdicao(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5 text-emerald-300" />
                 Editar Ficha
@@ -458,7 +512,7 @@ Qualquer dúvida estamos à disposição!`;
             )}
             <button
               onClick={onFechar}
-              className="text-white/70 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+              className="text-white/70 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -479,14 +533,14 @@ Qualquer dúvida estamos à disposição!`;
           <div className="flex items-center gap-2">
             <button
               onClick={handleCopiar}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
             >
               <Copy className="w-3.5 h-3.5 text-slate-500" />
               {copiado ? 'Copiado!' : 'Copiar Link'}
             </button>
             <button
               onClick={handleWhatsApp}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#20ba59] text-xs font-bold text-white transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#20ba59] text-xs font-bold text-white transition-colors cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
               WhatsApp
@@ -510,14 +564,13 @@ Qualquer dúvida estamos à disposição!`;
             </div>
           )}
 
-          {/* Se ainda não foi preenchido */}
           {!preenchido && !modoEdicao && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 flex items-start gap-3">
               <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold">O hóspede ainda não concluiu o preenchimento deste formulário.</p>
                 <p className="mt-0.5 text-amber-800">
-                  Os dados exibidos abaixo são apenas os informados preliminarmente na geração do link. Você pode clicar no botão <strong>Editar Ficha</strong> acima para complementar as informações.
+                  Os dados exibidos abaixo são apenas os informados preliminarmente na geração do link. Você pode clicar no botão <strong>Editar Ficha</strong> acima para complementar as informações ou marcar cortesias.
                 </p>
               </div>
             </div>
@@ -525,10 +578,31 @@ Qualquer dúvida estamos à disposição!`;
 
           {/* Seção 1: Titular */}
           <section className="rounded-xl border border-slate-200 bg-white p-4">
-            <h3 className="text-sm font-bold font-['Manrope'] text-[#053d1e] mb-3 flex items-center gap-2 border-b border-slate-100 pb-2">
-              <User className="w-4 h-4 text-[#053d1e]" />
-              Dados do Hóspede Titular
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-slate-100 pb-2">
+              <h3 className="text-sm font-bold font-['Manrope'] text-[#053d1e] flex items-center gap-2">
+                <User className="w-4 h-4 text-[#053d1e]" />
+                Dados do Hóspede Titular
+              </h3>
+
+              {modoEdicao && (
+                <label className="inline-flex items-center gap-2 px-3 py-1 rounded-lg border border-purple-300 bg-purple-50 text-purple-900 text-xs font-bold cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(dadosEditados.titular_cortesia)}
+                    onChange={(e) =>
+                      setDadosEditados({
+                        ...dadosEditados,
+                        titular_cortesia: e.target.checked,
+                        titularCortesia: e.target.checked,
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-purple-400 text-purple-700 focus:ring-purple-600 cursor-pointer"
+                  />
+                  <Gift className="w-3.5 h-3.5 text-purple-700" />
+                  <span>Titular é Cortesia (Diária Grátis)</span>
+                </label>
+              )}
+            </div>
 
             {modoEdicao ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
@@ -886,7 +960,12 @@ Qualquer dúvida estamos à disposição!`;
             <h3 className="text-sm font-bold font-['Manrope'] text-[#053d1e] mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#053d1e]" />
-                Acompanhantes & Tarifas ({modoEdicao ? acompanhantesEditados.length : ((c.acompanhantes || acompanhantesEditados)?.length || 0)})
+                Acompanhantes & Tarifas ({listaAcompAtual.length})
+                {qtdCortesias > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 text-[10px] font-bold border border-purple-300">
+                    {qtdCortesias} Cortesia(s)
+                  </span>
+                )}
               </span>
               {modoEdicao && (
                 <button
@@ -906,13 +985,33 @@ Qualquer dúvida estamos à disposição!`;
               ) : (
                 <div className="space-y-3">
                   {acompanhantesEditados.map((acomp, idx) => (
-                    <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/80 text-xs space-y-3">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                        <span className="font-bold text-slate-700">Acompanhante #{idx + 1}</span>
+                    <div
+                      key={idx}
+                      className={`p-3.5 rounded-xl border text-xs space-y-3 transition-colors ${
+                        acomp.cortesia
+                          ? 'border-purple-300 bg-purple-50/40'
+                          : 'border-slate-200 bg-slate-50/80'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                        <div className="flex items-center gap-3">
+                          <span className="font-bold text-slate-700">Acompanhante #{idx + 1}</span>
+                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-purple-300 bg-purple-50 text-purple-900 text-[11px] font-bold cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(acomp.cortesia)}
+                              onChange={(e) => handleAtualizarAcompanhante(idx, 'cortesia', e.target.checked)}
+                              className="h-3.5 w-3.5 rounded border-purple-400 text-purple-700 focus:ring-purple-600 cursor-pointer"
+                            />
+                            <Gift className="w-3 h-3 text-purple-700" />
+                            <span>Cortesia (R$ 0,00)</span>
+                          </label>
+                        </div>
+
                         <button
                           type="button"
                           onClick={() => handleRemoverAcompanhante(idx)}
-                          className="flex items-center gap-1 text-red-600 hover:text-red-800 font-semibold px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 transition-colors"
+                          className="flex items-center gap-1 text-red-600 hover:text-red-800 font-semibold px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Remover
@@ -928,7 +1027,7 @@ Qualquer dúvida estamos à disposição!`;
                             placeholder="Nome do acompanhante"
                             value={acomp.nomecompleto || ''}
                             onChange={(e) => handleAtualizarAcompanhante(idx, 'nomecompleto', e.target.value.toUpperCase())}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] text-xs font-semibold uppercase text-slate-900 outline-none focus:border-[#053d1e]"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] bg-white text-xs font-semibold uppercase text-slate-900 outline-none focus:border-[#053d1e]"
                           />
                         </div>
 
@@ -939,7 +1038,7 @@ Qualquer dúvida estamos à disposição!`;
                             placeholder="RG ou CPF"
                             value={acomp.documento || ''}
                             onChange={(e) => handleAtualizarAcompanhante(idx, 'documento', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] bg-white text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
                           />
                         </div>
 
@@ -949,7 +1048,7 @@ Qualquer dúvida estamos à disposição!`;
                             type="date"
                             value={formatarParaInputDate(acomp.datanascimento || acomp.dataNascimento)}
                             onChange={(e) => handleAtualizarAcompanhante(idx, 'datanascimento', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] bg-white text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
                           />
                         </div>
 
@@ -960,25 +1059,36 @@ Qualquer dúvida estamos à disposição!`;
                               {acomp.datanascimento ? calcularIdade(acomp.datanascimento) : '--'}
                             </span>
                             <div className="flex items-center gap-1.5">
-                              {(() => {
-                                const tarifaEd = calcularTarifaHospede(
-                                  acomp.datanascimento,
-                                  acomp.menoridade,
-                                  dadosEditados.dataentrada || c.dataentrada,
-                                  dadosEditados.datasaida || c.datasaida,
-                                  pacotes
-                                );
-                                return (
-                                  <>
-                                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border ${tarifaEd.badgeClasse}`}>
-                                      {tarifaEd.tipoTexto}
-                                    </span>
-                                    <span className="font-extrabold text-[#053d1e] text-[11px] font-['Manrope']">
-                                      {formatarMoeda(tarifaEd.valor)}
-                                    </span>
-                                  </>
-                                );
-                              })()}
+                              {acomp.cortesia ? (
+                                <>
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border bg-purple-50 text-purple-800 border-purple-300">
+                                    Cortesia (0%)
+                                  </span>
+                                  <span className="font-extrabold text-purple-900 text-[11px] font-['Manrope']">
+                                    R$ 0,00
+                                  </span>
+                                </>
+                              ) : (
+                                (() => {
+                                  const tarifaEd = calcularTarifaHospede(
+                                    acomp.datanascimento,
+                                    acomp.menoridade,
+                                    dadosEditados.dataentrada || c.dataentrada,
+                                    dadosEditados.datasaida || c.datasaida,
+                                    pacotes
+                                  );
+                                  return (
+                                    <>
+                                      <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border ${tarifaEd.badgeClasse}`}>
+                                        {tarifaEd.tipoTexto}
+                                      </span>
+                                      <span className="font-extrabold text-[#053d1e] text-[11px] font-['Manrope']">
+                                        {formatarMoeda(tarifaEd.valor)}
+                                      </span>
+                                    </>
+                                  );
+                                })()
+                              )}
                             </div>
                           </div>
                         </div>
@@ -991,7 +1101,7 @@ Qualquer dúvida estamos à disposição!`;
                             placeholder="000.000.000-00"
                             value={acomp.cpfresponsavel || ''}
                             onChange={(e) => handleAtualizarAcompanhante(idx, 'cpfresponsavel', aplicarMascaraCpf(e.target.value))}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] bg-white text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
                           />
                         </div>
 
@@ -1002,7 +1112,7 @@ Qualquer dúvida estamos à disposição!`;
                             placeholder="Observações do acompanhante"
                             value={acomp.observacoes || ''}
                             onChange={(e) => handleAtualizarAcompanhante(idx, 'observacoes', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#c1c9bf] bg-white text-xs font-semibold text-slate-900 outline-none focus:border-[#053d1e]"
                           />
                         </div>
                       </div>
@@ -1051,19 +1161,31 @@ Qualquer dúvida estamos à disposição!`;
                 )}
 
                 {/* Cards dos Acompanhantes */}
-                {((c.acompanhantes && c.acompanhantes.length > 0) ? c.acompanhantes : acompanhantesEditados).length > 0 ? (
-                  ((c.acompanhantes && c.acompanhantes.length > 0) ? c.acompanhantes : acompanhantesEditados).map((acomp, idx) => {
-                    const tarifa = calcularTarifaHospede(
-                      acomp.datanascimento,
-                      acomp.menoridade,
-                      dadosEditados.dataentrada || c.dataentrada,
-                      dadosEditados.datasaida || c.datasaida,
-                      pacotes
-                    );
+                {listaAcompAtual.length > 0 ? (
+                  listaAcompAtual.map((acomp: any, idx: number) => {
+                    const ehCortesia = Boolean(acomp.cortesia);
+                    const tarifa = ehCortesia
+                      ? {
+                          tipoTexto: 'Cortesia (0%)',
+                          valor: 0,
+                          badgeClasse: 'bg-purple-50 text-purple-800 border-purple-300',
+                        }
+                      : calcularTarifaHospede(
+                          acomp.datanascimento,
+                          acomp.menoridade,
+                          dadosEditados.dataentrada || c.dataentrada,
+                          dadosEditados.datasaida || c.datasaida,
+                          pacotes
+                        );
+
                     return (
                       <div
                         key={idx}
-                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-center"
+                        className={`p-3.5 rounded-xl border text-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-center ${
+                          ehCortesia
+                            ? 'border-purple-200 bg-purple-50/40'
+                            : 'border-slate-200 bg-slate-50/70'
+                        }`}
                       >
                         <div>
                           <span className="text-slate-500 block text-[11px]">Nome do Acompanhante</span>
@@ -1087,7 +1209,7 @@ Qualquer dúvida estamos à disposição!`;
                             <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${tarifa.badgeClasse}`}>
                               {tarifa.tipoTexto}
                             </span>
-                            <span className="font-extrabold text-[#053d1e] font-['Manrope'] text-xs">
+                            <span className={`font-extrabold font-['Manrope'] text-xs ${ehCortesia ? 'text-purple-900' : 'text-[#053d1e]'}`}>
                               {formatarMoeda(tarifa.valor)}
                             </span>
                           </div>
@@ -1172,12 +1294,15 @@ Qualquer dúvida estamos à disposição!`;
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
               <div>
-                <span className="text-slate-500 block">Total Previsto da Estadia</span>
+                <span className="text-slate-500 block">Total Líquido da Estadia</span>
                 <span className="font-extrabold text-[#053d1e] text-sm font-['Manrope']">
-                  {valorTotalSugerido && valorTotalSugerido > 0
-                    ? formatarMoeda(valorTotalSugerido)
-                    : (c.valor_total ? formatarMoeda(c.valor_total) : 'A calcular')}
+                  {formatarMoeda(totalComCortesias)}
                 </span>
+                {qtdCortesias > 0 && (
+                  <span className="text-[10px] text-purple-900 bg-purple-50 px-1.5 py-0.5 rounded font-semibold border border-purple-200 block mt-0.5">
+                    {qtdCortesias} cortesia(s) (-{formatarMoeda(valorAbonadoCortesias)})
+                  </span>
+                )}
                 {pacoteSugerido && (
                   <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded font-medium border border-emerald-200 inline-flex items-center gap-1 mt-0.5">
                     <Sparkles className="w-3 h-3 text-emerald-600" />
@@ -1190,7 +1315,7 @@ Qualquer dúvida estamos à disposição!`;
                 <span className="font-bold text-slate-900 text-sm">
                   {c.valor_sinal > 0
                     ? formatarMoeda(c.valor_sinal)
-                    : (valorTotalSugerido && valorTotalSugerido > 0 ? formatarMoeda(valorTotalSugerido * 0.5) : 'Pendente')}
+                    : formatarMoeda(totalComCortesias * 0.5)}
                 </span>
               </div>
               <div>
@@ -1215,7 +1340,7 @@ Qualquer dúvida estamos à disposição!`;
             <button
               type="button"
               onClick={onFechar}
-              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors"
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               Fechar
             </button>
@@ -1252,9 +1377,9 @@ Qualquer dúvida estamos à disposição!`;
                     setModoEdicao(false);
                     setErroEdicao(null);
                     setDadosEditados({ ...c });
-                    setAcompanhantesEditados(c.acompanhantes ? c.acompanhantes.map((a) => ({ ...a })) : []);
+                    setAcompanhantesEditados(c.acompanhantes ? c.acompanhantes.map((a: any) => ({ ...a })) : []);
                   }}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors"
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                 >
                   Cancelar Edição
                 </button>
@@ -1263,7 +1388,7 @@ Qualquer dúvida estamos à disposição!`;
                   type="button"
                   disabled={salvando || periodoInvalido}
                   onClick={handleSalvarEdicao}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white transition-all shadow-xs disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {salvando ? (
                     <>
@@ -1284,7 +1409,7 @@ Qualquer dúvida estamos à disposição!`;
                   <button
                     type="button"
                     onClick={() => setModoEdicao(true)}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-900 transition-colors"
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-900 transition-colors cursor-pointer"
                   >
                     <Edit2 className="w-4 h-4 text-emerald-700" />
                     Editar Ficha
@@ -1296,9 +1421,13 @@ Qualquer dúvida estamos à disposição!`;
                     type="button"
                     onClick={() => {
                       onFechar();
-                      onConfirmarSinal(c);
+                      onConfirmarSinal({
+                        ...c,
+                        ...dadosEditados,
+                        acompanhantes: listaAcompAtual,
+                      } as CadastroFnrh);
                     }}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-xs font-bold text-white transition-all shadow-xs"
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-xs font-bold text-white transition-all shadow-xs cursor-pointer"
                   >
                     <CreditCard className="w-4 h-4" />
                     Confirmar Sinal (50%)
@@ -1342,9 +1471,13 @@ Qualquer dúvida estamos à disposição!`;
                     type="button"
                     onClick={() => {
                       onFechar();
-                      onCriarReserva(c);
+                      onCriarReserva({
+                        ...c,
+                        ...dadosEditados,
+                        acompanhantes: listaAcompAtual,
+                      } as CadastroFnrh);
                     }}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white transition-all shadow-xs"
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white transition-all shadow-xs cursor-pointer"
                   >
                     <Calendar className="w-4 h-4" />
                     Ir para Mapa de Reservas

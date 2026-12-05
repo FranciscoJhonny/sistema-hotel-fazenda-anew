@@ -14,7 +14,7 @@ import {
 } from './formatadores';
 
 export interface TarifaIndividual {
-  tipo: 'INTEIRA' | 'MEIA' | 'GRATIS';
+  tipo: 'INTEIRA' | 'MEIA' | 'GRATIS' | 'CORTESIA';
   tipoTexto: string;
   valor: number;
   idade: number;
@@ -36,22 +36,44 @@ const limparDataIso = (val: any): string => {
 };
 
 /**
- * Calcula a tarifa individual com base na idade do hóspede e nos pacotes cadastrados:
- * 1º Tenta casar com pacote com datas fixas (ex: Virada Expressa, Natal Reduzido, Réveillon Completo)
- * 2º Se não bater nenhuma data de feriado/evento, usa o pacote padrão de hospedagem (sem datas)
- * 
- * Regra de Idades:
- * - 0 a 5 anos: Grátis (0%)
- * - 6 a 11 anos: Meia (50%)
- * - 12 anos ou mais: Inteira (100%)
+- Calcula a tarifa individual com base na cortesia, idade do hóspede e pacotes cadastrados:
+- 0º Se marcado como cortesia: Cortesia (0%) -> R$ 0,00
+- 1º Tenta casar com pacote com datas fixas (ex: Virada Expressa, Natal Reduzido, Réveillon Completo)
+- 2º Se não bater nenhuma data de feriado/evento, usa o pacote padrão de hospedagem (sem datas)
+- 
+- Regra de Idades:
+- - 0 a 5 anos: Grátis (0%)
+- - 6 a 11 anos: Meia (50%)
+- - 12 anos ou mais: Inteira (100%)
  */
 export const calcularTarifaHospede = (
   dataNascimento?: string,
   menoridade?: boolean,
   dataEntradaStr?: string,
   dataSaidaStr?: string,
-  pacotesLista: Pacote[] = []
+  pacotesLista: Pacote[] = [],
+  ehCortesia: boolean = false
 ): TarifaIndividual => {
+  // Calcula a idade primeiro para exibição
+  let idade = 30;
+  if (dataNascimento) {
+    idade = calcularIdadeNumerica(dataNascimento);
+  } else if (menoridade) {
+    idade = 8;
+  }
+  const idadeNum = Number(idade);
+
+  // 0. Verifica se é cortesia individual
+  if (ehCortesia) {
+    return {
+      tipo: 'CORTESIA',
+      tipoTexto: 'Cortesia (0%)',
+      valor: 0,
+      idade: idadeNum,
+      badgeClasse: 'bg-purple-50 text-purple-800 border-purple-300',
+    };
+  }
+
   const dEntrada = limparDataIso(dataEntradaStr);
   const dSaida = limparDataIso(dataSaidaStr);
 
@@ -87,7 +109,6 @@ export const calcularTarifaHospede = (
       const dtFim = limparDataIso(obterProp(p, 'datafim', 'dataFim'));
       const pDias = Number(obterProp(p, 'quantidadedias', 'quantidadeDias') || 0);
 
-      // Se possui datas fixas de vigência no banco
       if (dtIni && dtFim) {
         const bateDataExata = (dEntrada === dtIni && dSaida === dtFim);
         const estaNoPeriodo = (dEntrada >= dtIni && dSaida <= dtFim);
@@ -101,7 +122,6 @@ export const calcularTarifaHospede = (
 
   // 3. ETAPA 2: Se NÃO for feriado ou data específica, busca pacote padrão comum (datainicio e datafim vazias/null)
   if (!pacoteMatch && pacotesLista && pacotesLista.length > 0) {
-    // 3.1. Primeiro procura pacote com quantidadedias exata e SEM datas fixas
     pacoteMatch = pacotesLista.find((p: any) => {
       const dtIni = limparDataIso(obterProp(p, 'datainicio', 'dataInicio'));
       const dtFim = limparDataIso(obterProp(p, 'datafim', 'dataFim'));
@@ -110,7 +130,6 @@ export const calcularTarifaHospede = (
       return !dtIni && !dtFim && pDias === dias;
     });
 
-    // 3.2. Fallback caso o pacote padrão tenha tipoPacote = HOSPEDAGEM
     if (!pacoteMatch) {
       pacoteMatch = pacotesLista.find((p: any) => {
         const tipo = String(obterProp(p, 'tipopacote', 'tipoPacote') || '').toUpperCase().trim();
@@ -126,7 +145,6 @@ export const calcularTarifaHospede = (
   if (pacoteMatch && Number(obterProp(pacoteMatch, 'valor', 'valor')) > 0) {
     valorBasePorPessoa = Number(obterProp(pacoteMatch, 'valor', 'valor'));
   } else {
-    // Tabela padrão oficial do hotel
     if (dias === 1) valorBasePorPessoa = 200;
     else if (dias === 2) valorBasePorPessoa = 550;
     else if (dias === 3) valorBasePorPessoa = 750;
@@ -134,17 +152,7 @@ export const calcularTarifaHospede = (
     else valorBasePorPessoa = 950 + (dias - 4) * 200;
   }
 
-  // 5. Calcula a idade
-  let idade = 30; // Padrão adulto
-  if (dataNascimento) {
-    idade = calcularIdadeNumerica(dataNascimento);
-  } else if (menoridade) {
-    idade = 8;
-  }
-
-  const idadeNum = Number(idade);
-
-  // 6. Retorna a composição da tarifa
+  // 5. Retorna a composição da tarifa por idade
   if (dataNascimento) {
     if (idadeNum <= 5) {
       return {
@@ -187,7 +195,7 @@ export const calcularTarifaHospede = (
     tipo: 'INTEIRA',
     tipoTexto: 'Inteira (100%)',
     valor: valorBasePorPessoa,
-    idade,
+    idade: idadeNum,
     badgeClasse: 'bg-emerald-50 text-emerald-800 border-emerald-300',
   };
 };
@@ -230,8 +238,8 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * Gera e realiza o download do documento PDF oficial da Ficha FNRH do Hóspede
- * seguindo a identidade visual e o padrão da Folha de Estada do Hotel Fazenda Anew.
+- Gera e realiza o download do documento PDF oficial da Ficha FNRH do Hóspede
+- seguindo a identidade visual e o padrão da Folha de Estada do Hotel Fazenda Anew.
  */
 export async function exportarFichaFnrhPdf(
   cadastro: CadastroFnrh,
@@ -421,18 +429,26 @@ export async function exportarFichaFnrhPdf(
   // =========================================================================
   // BLOCO 3: ACOMPANHANTES & TARIFAS
   // =========================================================================
+  const titularEhCortesia = Boolean(
+    obterProp(cadastro, 'titular_cortesia', 'titularCortesia') ?? false
+  );
+
   const tarifaTitular = calcularTarifaHospede(
     cadastro.datanascimento,
     false,
     cadastro.dataentrada,
     cadastro.datasaida,
-    pacotes
+    pacotes,
+    titularEhCortesia
   );
 
   let somaTotalTarifas = tarifaTitular.valor;
 
   const colunasAcomps = ['Tipo', 'Nome Completo', 'Documento', 'Data Nasc.', 'Idade', 'Tarifa Aplicada', 'Valor'];
   const bodyAcomps: any[] = [];
+
+  const corTarifaTitular: [number, number, number] =
+    tarifaTitular.tipo === 'CORTESIA' ? [107, 33, 168] : [5, 61, 30];
 
   // Linha de Titular
   bodyAcomps.push([
@@ -441,24 +457,28 @@ export async function exportarFichaFnrhPdf(
     { content: cadastro.cpf ? formatarCpf(cadastro.cpf) : 'Não informado', styles: { halign: 'center' } },
     { content: cadastro.datanascimento ? formatarData(cadastro.datanascimento) : '--', styles: { halign: 'center' } },
     { content: calcularIdade(cadastro.datanascimento), styles: { halign: 'center' } },
-    { content: tarifaTitular.tipoTexto, styles: { halign: 'center', fontStyle: 'bold', textColor: [5, 61, 30] } },
-    { content: formatarMoeda(tarifaTitular.valor), styles: { halign: 'right', fontStyle: 'bold' } }
+    { content: tarifaTitular.tipoTexto, styles: { halign: 'center', fontStyle: 'bold', textColor: corTarifaTitular } },
+    { content: formatarMoeda(tarifaTitular.valor), styles: { halign: 'right', fontStyle: 'bold', textColor: corTarifaTitular } }
   ]);
 
   // Linhas de Acompanhantes
   if (cadastro.acompanhantes && cadastro.acompanhantes.length > 0) {
-    cadastro.acompanhantes.forEach((acomp, idx) => {
+    cadastro.acompanhantes.forEach((acomp: any, idx: number) => {
+      const acompCortesia = Boolean(acomp.cortesia ?? false);
       const tarifa = calcularTarifaHospede(
         acomp.datanascimento,
         acomp.menoridade,
         cadastro.dataentrada,
         cadastro.datasaida,
-        pacotes
+        pacotes,
+        acompCortesia
       );
       somaTotalTarifas += tarifa.valor;
 
       const corTarifa: [number, number, number] =
-        tarifa.tipo === 'MEIA'
+        tarifa.tipo === 'CORTESIA'
+          ? [107, 33, 168]
+          : tarifa.tipo === 'MEIA'
           ? [180, 83, 9]
           : tarifa.tipo === 'GRATIS'
           ? [29, 78, 216]
@@ -471,7 +491,7 @@ export async function exportarFichaFnrhPdf(
         { content: acomp.datanascimento ? formatarData(acomp.datanascimento) : '--', styles: { halign: 'center' } },
         { content: acomp.datanascimento ? calcularIdade(acomp.datanascimento) : (acomp.menoridade ? 'Menor' : 'Adulto'), styles: { halign: 'center' } },
         { content: tarifa.tipoTexto, styles: { halign: 'center', fontStyle: 'bold', textColor: corTarifa } },
-        { content: formatarMoeda(tarifa.valor), styles: { halign: 'right' } }
+        { content: formatarMoeda(tarifa.valor), styles: { halign: 'right', textColor: corTarifa } }
       ]);
     });
   }
@@ -479,7 +499,7 @@ export async function exportarFichaFnrhPdf(
   // Linha de Subtotal
   bodyAcomps.push([
     {
-      content: 'SUBTOTAL ESTIMADO DAS TARIFAS:',
+      content: 'SUBTOTAL LÍQUIDO DAS TARIFAS:',
       colSpan: 6,
       styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 248, 242], textColor: [5, 61, 30] }
     },
@@ -627,7 +647,7 @@ export async function exportarFichaFnrhPdf(
         }
       ],
       [
-        { content: 'Total Previsto da Estada:', styles: { fontStyle: 'bold', textColor: [65, 73, 65], cellWidth: 42 } },
+        { content: 'Total Líquido da Estada:', styles: { fontStyle: 'bold', textColor: [65, 73, 65], cellWidth: 42 } },
         { content: formatarMoeda(valorTotalFinal), styles: { fontStyle: 'bold', fontSize: 8.5, textColor: [5, 61, 30], cellWidth: 53 } },
         { content: 'Pacote Aplicado:', styles: { fontStyle: 'bold', textColor: [65, 73, 65], cellWidth: 38 } },
         { content: nomePacoteFinal, styles: { fontStyle: 'bold', cellWidth: 57 } }

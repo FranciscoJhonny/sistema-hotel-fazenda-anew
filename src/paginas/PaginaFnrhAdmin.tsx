@@ -56,6 +56,7 @@ export interface ValoresCalculadosReserva {
   qtdAdultos: number;
   qtdCriancasMeia: number;
   qtdCriancasGratis: number;
+  qtdCortesias: number;
   totalHospedesFisicos: number;
 }
 
@@ -167,48 +168,63 @@ export const calcularValoresReserva = (
     }
   }
 
-  // 6. Contagem de Hóspedes (Titular + Acompanhantes)
+  // 6. Contagem de Hóspedes (Titular + Acompanhantes, descontando cortesias)
   const listaAcomp = getVal(cadastro, 'acompanhantes', 'acompanhantes') || [];
-  let acompAdultos = 0;
+  const titularCortesia = Boolean(
+    getVal(cadastro, 'titular_cortesia', 'titularCortesia') ?? false
+  );
+
+  let acompAdultosPagantes = 0;
   let criancasGratis = 0;
-  let criancasMeia = 0;
+  let criancasMeiaPagantes = 0;
+  let qtdCortesias = titularCortesia ? 1 : 0;
 
   if (listaAcomp && listaAcomp.length > 0) {
     listaAcomp.forEach((a: any) => {
+      const ehCortesia = Boolean(a.cortesia ?? false);
       const dtNasc = getVal(a, 'datanascimento', 'dataNascimento');
       if (dtNasc) {
         const idade = Number(calcularIdadeNumerica(dtNasc));
-        if (idade <= 5) criancasGratis++;
-        else if (idade <= 11) criancasMeia++;
-        else acompAdultos++;
+        if (idade <= 5) {
+          criancasGratis++;
+        } else if (ehCortesia) {
+          qtdCortesias++;
+        } else if (idade <= 11) {
+          criancasMeiaPagantes++;
+        } else {
+          acompAdultosPagantes++;
+        }
+      } else if (ehCortesia) {
+        qtdCortesias++;
       } else if (getVal(a, 'menoridade', 'menoridade')) {
-        criancasMeia++;
+        criancasMeiaPagantes++;
       } else {
-        acompAdultos++;
+        acompAdultosPagantes++;
       }
     });
   }
 
-  let qtdAdultos = 1 + acompAdultos;
-  let qtdCriancasMeia = criancasMeia;
+  let qtdAdultos = (titularCortesia ? 0 : 1) + acompAdultosPagantes;
+  let qtdCriancasMeia = criancasMeiaPagantes;
   let qtdCriancasGratis = criancasGratis;
 
   if (!listaAcomp || listaAcomp.length === 0) {
-    qtdAdultos = Math.max(1, Number(getVal(cadastro, 'adultos', 'adultos') || 1));
+    qtdAdultos = Math.max(0, Number(getVal(cadastro, 'adultos', 'adultos') || 1) - (titularCortesia ? 1 : 0));
     qtdCriancasMeia = Number(getVal(cadastro, 'criancas', 'criancas') || 0);
     qtdCriancasGratis = 0;
   }
 
-  const totalHospedesFisicos = qtdAdultos + qtdCriancasMeia + qtdCriancasGratis;
+  const totalHospedesFisicos = qtdAdultos + qtdCriancasMeia + qtdCriancasGratis + qtdCortesias;
 
   // 7. Cálculo dos Valores
   const valorAdultos = qtdAdultos * valorPorPessoa;
-  const valorCriancas = criancasMeia * (valorPorPessoa * 0.5);
+  const valorCriancas = qtdCriancasMeia * (valorPorPessoa * 0.5);
   const valorTotal = valorAdultos + valorCriancas;
   const valorSinal = valorTotal / 2;
 
-  const detalhe = `${nomePacote}: ${qtdAdultos} ad x ${formatarMoeda(valorPorPessoa)}${criancasMeia > 0 ? ` + ${criancasMeia} cr x ${formatarMoeda(valorPorPessoa * 0.5)}` : ''
-    }`;
+  const detalhe = `${nomePacote}: ${qtdAdultos} ad x ${formatarMoeda(valorPorPessoa)}${
+    qtdCriancasMeia > 0 ? ` + ${qtdCriancasMeia} cr x ${formatarMoeda(valorPorPessoa * 0.5)}` : ''
+  }${qtdCortesias > 0 ? ` • ${qtdCortesias} cortesia(s) (R$ 0,00)` : ''}`;
 
   return {
     valorTotal,
@@ -220,6 +236,7 @@ export const calcularValoresReserva = (
     qtdAdultos,
     qtdCriancasMeia,
     qtdCriancasGratis,
+    qtdCortesias,
     totalHospedesFisicos,
   };
 };
@@ -346,16 +363,30 @@ export const PaginaFnrhAdmin: React.FC = () => {
     setRedirecionandoReservaId(cId);
     try {
       const idadesCriancasCalculadas: number[] = [];
+      const nomesCortesiaLista: string[] = [];
       const listaAcomp = getVal(cadastro, 'acompanhantes', 'acompanhantes') || [];
+
+      const titCortesia = Boolean(getVal(cadastro, 'titular_cortesia', 'titularCortesia') ?? false);
+      if (titCortesia) {
+        const nomeTit = getVal(cadastro, 'nomecompleto', 'nomeCompleto');
+        if (nomeTit) nomesCortesiaLista.push(`${String(nomeTit).trim().toUpperCase()} (Titular)`);
+      }
 
       if (listaAcomp && listaAcomp.length > 0) {
         listaAcomp.forEach((a: any) => {
+          if (a.cortesia) {
+            const nomeAc = getVal(a, 'nomecompleto', 'nomeCompleto');
+            if (nomeAc) nomesCortesiaLista.push(String(nomeAc).trim().toUpperCase());
+            return;
+          }
           const dtNasc = getVal(a, 'datanascimento', 'dataNascimento');
           if (dtNasc) {
             const age = calcularIdadeNumerica(dtNasc);
             if (age >= 0 && age <= 11) {
               idadesCriancasCalculadas.push(age);
             }
+          } else if (a.menoridade) {
+            idadesCriancasCalculadas.push(6);
           }
         });
       }
@@ -387,6 +418,8 @@ export const PaginaFnrhAdmin: React.FC = () => {
             adultos: valoresCalculados.qtdAdultos,
             criancas: idadesCriancasCalculadas.length,
             criancas_gratis: valoresCalculados.qtdCriancasGratis,
+            cortesias: valoresCalculados.qtdCortesias,
+            nomes_cortesias: nomesCortesiaLista,
             idades_criancas: idadesCriancasCalculadas,
             valor_sinal: vSinal > 0 ? vSinal : formaPag === 'CHECKOUT' ? 0 : valoresCalculados.valorSinal,
             valortotal: valoresCalculados.valorTotal,
@@ -1056,6 +1089,11 @@ Qualquer dúvida, estamos à disposição!`;
                                 {valoresCalculados.qtdCriancasGratis > 0 && (
                                   <span className="ml-1 text-slate-400">
                                     (+{valoresCalculados.qtdCriancasGratis} grátis)
+                                  </span>
+                                )}
+                                {valoresCalculados.qtdCortesias > 0 && (
+                                  <span className="ml-1 text-purple-700 font-bold">
+                                    (+{valoresCalculados.qtdCortesias} cortesia)
                                   </span>
                                 )}
                                 {listaAcomp && listaAcomp.length > 0 && (

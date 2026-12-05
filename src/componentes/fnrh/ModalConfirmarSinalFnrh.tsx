@@ -9,7 +9,8 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
-  FileDown
+  FileDown,
+  Gift
 } from 'lucide-react';
 import { CadastroFnrh, Pacote } from '../../tipos';
 import { FnrhService } from '../../servicos/api/FnrhService';
@@ -53,14 +54,30 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
     if (pacoteSugerido?.valor && Number(pacoteSugerido.valor) > 0) {
       return Number(pacoteSugerido.valor);
     }
-    if (valorTotalSugerido && valorTotalSugerido > 0) {
-      const qtdAd = Math.max(1, Number(cadastro?.adultos || 1) + Number(cadastro?.acompanhantes?.length || 0));
-      return valorTotalSugerido / qtdAd;
+    if (valorTotalSugerido && valorTotalSugerido > 0 && cadastro) {
+      const titCort = Boolean((cadastro as any).titular_cortesia ?? (cadastro as any).titularCortesia ?? false);
+      let pesosPagantes = titCort ? 0 : 1;
+
+      if (cadastro.acompanhantes && cadastro.acompanhantes.length > 0) {
+        cadastro.acompanhantes.forEach((a: any) => {
+          if (a.cortesia) return;
+          const idade = a.datanascimento ? calcularIdadeNumerica(a.datanascimento) : (a.menoridade ? 8 : 30);
+          if (idade <= 5) pesosPagantes += 0;
+          else if (idade <= 11) pesosPagantes += 0.5;
+          else pesosPagantes += 1;
+        });
+      } else {
+        pesosPagantes = Math.max(1, Number(cadastro.adultos || 1) - (titCort ? 1 : 0));
+      }
+
+      if (pesosPagantes > 0) {
+        return valorTotalSugerido / pesosPagantes;
+      }
     }
     return 550;
   }, [pacoteSugerido, valorTotalSugerido, cadastro]);
 
-  // Classificação dos acompanhantes e tarifas
+  // Classificação dos acompanhantes e tarifas (considerando cortesia individual)
   const acompanhantesETarifas = useMemo(() => {
     if (!cadastro) return [];
     const lista: Array<{
@@ -70,23 +87,46 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
       tarifaTexto: string;
       percentual: number;
       valor: number;
+      valorOriginal: number;
+      ehCortesia: boolean;
       badgeClasse: string;
     }> = [];
 
+    const titularCortesia = Boolean(
+      (cadastro as any).titular_cortesia ?? (cadastro as any).titularCortesia ?? false
+    );
+    const idadeTitular = cadastro.datanascimento ? calcularIdadeNumerica(cadastro.datanascimento) : 30;
+
     // Titular
-    lista.push({
-      nome: cadastro.nomecompleto || 'Titular da Reserva',
-      tipoHospede: 'Titular (Adulto)',
-      idade: cadastro.datanascimento ? calcularIdadeNumerica(cadastro.datanascimento) : 30,
-      tarifaTexto: 'Inteira (100%)',
-      percentual: 100,
-      valor: valorBasePacote,
-      badgeClasse: 'bg-emerald-50 text-emerald-800 border-emerald-300',
-    });
+    if (titularCortesia) {
+      lista.push({
+        nome: cadastro.nomecompleto || 'Titular da Reserva',
+        tipoHospede: 'Titular (Cortesia)',
+        idade: idadeTitular,
+        tarifaTexto: 'Cortesia (0%)',
+        percentual: 0,
+        valor: 0,
+        valorOriginal: valorBasePacote,
+        ehCortesia: true,
+        badgeClasse: 'bg-purple-50 text-purple-800 border-purple-300',
+      });
+    } else {
+      lista.push({
+        nome: cadastro.nomecompleto || 'Titular da Reserva',
+        tipoHospede: 'Titular (Adulto)',
+        idade: idadeTitular,
+        tarifaTexto: 'Inteira (100%)',
+        percentual: 100,
+        valor: valorBasePacote,
+        valorOriginal: valorBasePacote,
+        ehCortesia: false,
+        badgeClasse: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+      });
+    }
 
     // Acompanhantes
     if (cadastro.acompanhantes && cadastro.acompanhantes.length > 0) {
-      cadastro.acompanhantes.forEach((acomp) => {
+      cadastro.acompanhantes.forEach((acomp: any) => {
         let idade = 30;
         if (acomp.datanascimento) {
           idade = calcularIdadeNumerica(acomp.datanascimento);
@@ -95,8 +135,22 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
         }
 
         const idadeNum = Number(idade);
+        const ehCortesia = Boolean(acomp.cortesia ?? false);
 
-        if (idadeNum <= 5) {
+        if (ehCortesia) {
+          const valorTabela = idadeNum <= 5 ? 0 : idadeNum <= 11 ? valorBasePacote * 0.5 : valorBasePacote;
+          lista.push({
+            nome: acomp.nomecompleto,
+            tipoHospede: 'Acompanhante (Cortesia)',
+            idade: idadeNum,
+            tarifaTexto: 'Cortesia (0%)',
+            percentual: 0,
+            valor: 0,
+            valorOriginal: valorTabela,
+            ehCortesia: true,
+            badgeClasse: 'bg-purple-50 text-purple-800 border-purple-300',
+          });
+        } else if (idadeNum <= 5) {
           lista.push({
             nome: acomp.nomecompleto,
             tipoHospede: 'Criança (Grátis)',
@@ -104,6 +158,8 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
             tarifaTexto: 'Grátis (0%)',
             percentual: 0,
             valor: 0,
+            valorOriginal: 0,
+            ehCortesia: false,
             badgeClasse: 'bg-blue-50 text-blue-700 border-blue-200',
           });
         } else if (idadeNum <= 11) {
@@ -114,6 +170,8 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
             tarifaTexto: 'Meia (50%)',
             percentual: 50,
             valor: valorBasePacote * 0.5,
+            valorOriginal: valorBasePacote * 0.5,
+            ehCortesia: false,
             badgeClasse: 'bg-amber-50 text-amber-800 border-amber-300',
           });
         } else {
@@ -124,6 +182,8 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
             tarifaTexto: 'Inteira (100%)',
             percentual: 100,
             valor: valorBasePacote,
+            valorOriginal: valorBasePacote,
+            ehCortesia: false,
             badgeClasse: 'bg-emerald-50 text-emerald-800 border-emerald-300',
           });
         }
@@ -133,13 +193,25 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
     return lista;
   }, [cadastro, valorBasePacote]);
 
-  const { totalCalculado, sinalCalculado } = useMemo(() => {
+  const { totalCalculado, sinalCalculado, qtdCortesias, valorAbonadoCortesias } = useMemo(() => {
     if (acompanhantesETarifas.length > 0) {
       const total = acompanhantesETarifas.reduce((acc, h) => acc + h.valor, 0);
-      return { totalCalculado: total, sinalCalculado: total * 0.5 };
+      const cortesias = acompanhantesETarifas.filter((h) => h.ehCortesia);
+      const abonado = cortesias.reduce((acc, h) => acc + h.valorOriginal, 0);
+      return {
+        totalCalculado: total,
+        sinalCalculado: total * 0.5,
+        qtdCortesias: cortesias.length,
+        valorAbonadoCortesias: abonado,
+      };
     }
     const total = valorTotalSugerido || 0;
-    return { totalCalculado: total, sinalCalculado: total * 0.5 };
+    return {
+      totalCalculado: total,
+      sinalCalculado: total * 0.5,
+      qtdCortesias: 0,
+      valorAbonadoCortesias: 0,
+    };
   }, [acompanhantesETarifas, valorTotalSugerido]);
 
   useEffect(() => {
@@ -309,7 +381,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
             {/* COLUNA ESQUERDA: Resumo Financeiro e Composição de Hóspedes */}
             <div className="space-y-3.5">
-              {totalCalculado && totalCalculado > 0 ? (
+              {totalCalculado >= 0 ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-950 space-y-2.5">
                   <div className="grid grid-cols-2 gap-2 pb-2 border-b border-emerald-200/70">
                     <div>
@@ -325,6 +397,16 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                       </span>
                     </div>
                   </div>
+
+                  {qtdCortesias > 0 && (
+                    <div className="flex items-center justify-between text-[11px] bg-purple-100/80 text-purple-950 px-2.5 py-1.5 rounded-lg border border-purple-300 font-semibold">
+                      <span className="flex items-center gap-1">
+                        <Gift className="w-3.5 h-3.5 text-purple-700" />
+                        {qtdCortesias} Cortesia(s) aplicada(s):
+                      </span>
+                      <span className="font-bold">-{formatarMoeda(valorAbonadoCortesias)}</span>
+                    </div>
+                  )}
 
                   {pacoteSugerido && (
                     <div className="flex items-center justify-between text-[11px]">
@@ -347,7 +429,11 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                         {acompanhantesETarifas.map((h, i) => (
                           <div
                             key={i}
-                            className="flex items-center justify-between p-2 rounded-lg bg-white/95 border border-emerald-200/80 text-xs"
+                            className={`flex items-center justify-between p-2 rounded-lg border text-xs ${
+                              h.ehCortesia
+                                ? 'bg-purple-50/90 border-purple-200'
+                                : 'bg-white/95 border-emerald-200/80'
+                            }`}
                           >
                             <div className="truncate mr-2">
                               <span className="font-bold text-slate-800 block truncate">{h.nome}</span>
@@ -359,7 +445,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                               <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${h.badgeClasse}`}>
                                 {h.tarifaTexto}
                               </span>
-                              <span className="font-extrabold text-[#053d1e] font-['Manrope'] text-xs">
+                              <span className={`font-extrabold font-['Manrope'] text-xs ${h.ehCortesia ? 'text-purple-900' : 'text-[#053d1e]'}`}>
                                 {formatarMoeda(h.valor)}
                               </span>
                             </div>
