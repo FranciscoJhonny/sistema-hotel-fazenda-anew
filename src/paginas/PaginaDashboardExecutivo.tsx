@@ -573,7 +573,6 @@ export const PaginaDashboardExecutivo: React.FC = () => {
       'Valor Loja (R$)',
       'Valor Check-out (R$)',
       'Total Geral (R$)',
-      'Saldo Pendente (R$)',
     ];
 
     wsData.push([titulo]);
@@ -595,11 +594,10 @@ export const PaginaDashboardExecutivo: React.FC = () => {
         Number(r.valorLojinha || 0),
         Number(r.valorCheckout || 0),
         Number(r.total || 0),
-        Number(r.saldoPendente || 0),
       ]);
     });
 
-    wsData.push(['Total Geral', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+    wsData.push(['Total Geral', '', '', '', '', '', '', '', '', '', '', '', '']);
 
     const ws = XLSX.utils.aoa_to_sheet(wsData);
 
@@ -665,12 +663,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
       f: `L${totalRowExcel}+K${totalRowExcel}+J${totalRowExcel}+I${totalRowExcel}`,
       v: totalGeralFinal,
     };
-
-    ws[XLSX.utils.encode_cell({ r: totalRowIndex, c: 13 })] = {
-      t: 'n',
-      f: `SUM(N${firstDataRow}:N${lastDataRow})`,
-      v: analyticsExecutivo.totalSaldosPendentes,
-    };
+   
 
     ws['!merges'] = [
       { s: { r: 0, c: 0 }, e: { r: 0, c: colunas.length - 1 } },
