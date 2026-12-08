@@ -1,16 +1,30 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { CreditCard, X, Users, Bed, LoaderCircle, Sun, Calendar, Coffee, Gift } from 'lucide-react';
-import { useHotel } from '../../contextos/ContextoHotel';
-import { Quarto, Pacote, FormaPagamento } from '../../tipos';
 import {
-  formatarData,
-  formatarMoeda,
-  calcularIdadeNumerica,
-  aplicarMascaraMoeda,
-  desformatarMoeda,
-  formatarHorarioParaTimeSpan,
-} from '../../utilitarios/formatadores';
+  Bed,
+  Calendar,
+  Coffee,
+  CreditCard,
+  Gift,
+  LoaderCircle,
+  Sun,
+  Trash2,
+  User,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useHotel } from '../../contextos/ContextoHotel';
+import { reservaService } from '../../servicos/api';
 import { FnrhService } from '../../servicos/api/FnrhService';
+import { FormaPagamento, Pacote, Quarto } from '../../tipos';
+import {
+  aplicarMascaraMoeda,
+  calcularIdadeNumerica,
+  desformatarMoeda,
+  formatarData,
+  formatarHorarioParaTimeSpan,
+  formatarMoeda,
+} from '../../utilitarios/formatadores';
 
 interface ModalReservaRapidaProps {
   aberto: boolean;
@@ -20,6 +34,16 @@ interface ModalReservaRapidaProps {
   onFechar: () => void;
   onSucesso?: (mensagem: string) => void;
   onCarregandoChange?: (carregando: boolean) => void;
+}
+
+interface AcompanhanteTelaItem {
+  tempId: string;
+  nomecompleto: string;
+  documento: string;
+  datanascimento: string;
+  categoria: 'ADULTO' | 'MEIA' | 'GRATIS';
+  cortesia: boolean;
+  origemFnrh?: boolean;
 }
 
 const somarDias = (data: string, dias: number): string => {
@@ -150,6 +174,15 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   const [qtdCortesiasFnrh, setQtdCortesiasFnrh] = useState<number>(0);
   const [nomesCortesiasFnrh, setNomesCortesiasFnrh] = useState<string[]>([]);
 
+  // Lista unificada exibida na tela (tanto vindos do Link FNRH quanto adicionados na hora)
+  const [acompanhantesTela, setAcompanhantesTela] = useState<AcompanhanteTelaItem[]>([]);
+  const [exibindoFormAcomp, setExibindoFormAcomp] = useState(false);
+  const [nomeAcomp, setNomeAcomp] = useState('');
+  const [docAcomp, setDocAcomp] = useState('');
+  const [nascAcomp, setNascAcomp] = useState('');
+  const [catAcomp, setCatAcomp] = useState<'ADULTO' | 'MEIA' | 'GRATIS'>('ADULTO');
+  const [cortesiaAcomp, setCortesiaAcomp] = useState(false);
+
   const [idadesCriancas, setIdadesCriancas] = useState<number[]>([]);
   const [pacoteId, setPacoteId] = useState<string>('');
   const [tipoAtendimento, setTipoAtendimento] = useState<'HOSPEDAGEM' | 'DAY_USE'>(modoDayUse ? 'DAY_USE' : 'HOSPEDAGEM');
@@ -189,7 +222,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
 
   const hospedeSelecionado = hospedes.find((h) => String(h.hospedeid) === hospedeId) || null;
   const pacotesAtivos = pacotes.filter((p) => p.ativo !== false);
-
   const capacidadeMaxCriancas = 30;
 
   useEffect(() => {
@@ -249,10 +281,12 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               autorizarExcecaoPre = true;
             }
           } catch (e) {
-            console.warn('Erro ao ler fnrh_reserva_preenchimento:', e);
+            console.warn('[ModalReservaRapida] Erro ao ler fnrh_reserva_preenchimento:', e);
           }
         }
       }
+
+      console.log('[ModalReservaRapida] Abrindo modal:', { modoDayUse, cadastroidPre, hospedePre, entradaPre });
 
       setCadastroidFnrh(cadastroidPre);
       setHospedeId(hospedePre);
@@ -262,6 +296,14 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       setQtdCortesiasFnrh(cortesiasPre);
       setNomesCortesiasFnrh(nomesCortesiasPre);
       setIdadesCriancas(idadesCriancasPre);
+
+      setAcompanhantesTela([]);
+      setExibindoFormAcomp(false);
+      setNomeAcomp('');
+      setDocAcomp('');
+      setNascAcomp('');
+      setCatAcomp('ADULTO');
+      setCortesiaAcomp(false);
 
       if (nomesCortesiasPre.length > 0) {
         setObservacoes(`Cortesia (${nomesCortesiasPre.length}): ${nomesCortesiasPre.join(', ')}`);
@@ -312,11 +354,12 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     }
   }, [aberto, dataSelecionada, modoDayUse]);
 
-  // 2. Busca sempre os dados atualizados direto da API .NET quando vier de um cadastroidFnrh
+  // 2. Quando vier de um Link FNRH (cadastroidFnrh), busca os acompanhantes da ficha e exibe na tela
   useEffect(() => {
     const sincronizarFnrhDaApi = async () => {
       if (!aberto || !cadastroidFnrh) return;
       try {
+        console.log('[ModalReservaRapida] Buscando ficha FNRH #' + cadastroidFnrh + ' para trazer acompanhantes na tela...');
         const res = await FnrhService.listarCadastrosFnrh();
         if (!res.sucesso || !Array.isArray(res.dados)) return;
 
@@ -332,30 +375,55 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
         let qtdAdultosAcomps = 0;
         let qtdCortesiasAcomps = 0;
         const idadesCriancasCalc: number[] = [];
+        const itensTelaFnrh: AcompanhanteTelaItem[] = [];
 
         if (Array.isArray(cad.acompanhantes)) {
-          cad.acompanhantes.forEach((a: any) => {
-            if (a.cortesia) {
+          cad.acompanhantes.forEach((a: any, idx: number) => {
+            const nomeLimpo = String(a.nomecompleto || a.nomeCompleto || '').trim().toUpperCase();
+            const dtNasc = a.datanascimento || a.dataNascimento || '';
+            const ehCortesia = Boolean(a.cortesia);
+            let catItem: 'ADULTO' | 'MEIA' | 'GRATIS' = 'ADULTO';
+
+            if (ehCortesia) {
               qtdCortesiasAcomps++;
-              if (a.nomecompleto) {
-                nomesCortesia.push(String(a.nomecompleto).trim().toUpperCase());
-              }
-              return;
-            }
-            if (a.datanascimento) {
-              const age = calcularIdadeNumerica(a.datanascimento);
+              if (nomeLimpo) nomesCortesia.push(nomeLimpo);
+              catItem = 'ADULTO';
+            } else if (dtNasc) {
+              const age = calcularIdadeNumerica(dtNasc);
               if (age >= 12) {
                 qtdAdultosAcomps++;
-              } else if (age >= 0 && age <= 11) {
+                catItem = 'ADULTO';
+              } else if (age >= 0 && age <= 5) {
                 idadesCriancasCalc.push(age);
+                catItem = 'GRATIS';
+              } else if (age >= 6 && age <= 11) {
+                idadesCriancasCalc.push(age);
+                catItem = 'MEIA';
               }
             } else if (a.menoridade) {
               idadesCriancasCalc.push(6);
+              catItem = 'MEIA';
             } else {
               qtdAdultosAcomps++;
+              catItem = 'ADULTO';
+            }
+
+            if (nomeLimpo) {
+              itensTelaFnrh.push({
+                tempId: `fnrh-${a.acompanhanteid || idx}`,
+                nomecompleto: nomeLimpo,
+                documento: a.documento || '',
+                datanascimento: dtNasc ? String(dtNasc).slice(0, 10) : '',
+                categoria: catItem,
+                cortesia: ehCortesia,
+                origemFnrh: true,
+              });
             }
           });
         }
+
+        console.log('[ModalReservaRapida] Acompanhantes FNRH carregados para a tela:', itensTelaFnrh);
+        setAcompanhantesTela(itensTelaFnrh);
 
         const totalAdultosPagantes = Math.max(0, (titCortesia ? 0 : 1) + qtdAdultosAcomps);
         const totalCortesias = (titCortesia ? 1 : 0) + qtdCortesiasAcomps;
@@ -374,12 +442,70 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
           });
         }
       } catch (e) {
-        console.warn('Aviso ao sincronizar FNRH na modal de reserva:', e);
+        console.warn('[ModalReservaRapida] Aviso ao sincronizar FNRH:', e);
       }
     };
 
     sincronizarFnrhDaApi();
   }, [aberto, cadastroidFnrh]);
+
+  const handleAdicionarAcompanhanteNaTela = () => {
+    if (!nomeAcomp.trim()) {
+      setErro('Informe o nome completo do acompanhante.');
+      return;
+    }
+
+    const novoItem: AcompanhanteTelaItem = {
+      tempId: `novo-${Date.now()}`,
+      nomecompleto: nomeAcomp.trim().toUpperCase(),
+      documento: docAcomp.trim(),
+      datanascimento: nascAcomp,
+      categoria: catAcomp,
+      cortesia: cortesiaAcomp,
+      origemFnrh: false,
+    };
+
+    console.log('[ModalReservaRapida] Adicionado acompanhante na tela:', novoItem);
+    setAcompanhantesTela((prev) => [...prev, novoItem]);
+
+    if (cortesiaAcomp) {
+      setQtdCortesiasFnrh((prev) => prev + 1);
+      setNomesCortesiasFnrh((prev) => [...prev, novoItem.nomecompleto]);
+    } else if (catAcomp === 'ADULTO') {
+      setAdultos((prev) => prev + 1);
+    } else {
+      const idadeEst = nascAcomp
+        ? Math.min(11, Math.max(0, calcularIdadeNumerica(nascAcomp)))
+        : catAcomp === 'GRATIS'
+          ? 3
+          : 8;
+      setCriancas((prev) => prev + 1);
+      setIdadesCriancas((prev) => [...prev, idadeEst]);
+    }
+
+    setNomeAcomp('');
+    setDocAcomp('');
+    setNascAcomp('');
+    setCatAcomp('ADULTO');
+    setCortesiaAcomp(false);
+    setExibindoFormAcomp(false);
+    setErro(null);
+  };
+
+  const handleRemoverAcompanhanteDaTela = (item: AcompanhanteTelaItem) => {
+    console.log('[ModalReservaRapida] Removido acompanhante da tela:', item);
+    setAcompanhantesTela((prev) => prev.filter((a) => a.tempId !== item.tempId));
+
+    if (item.cortesia) {
+      setQtdCortesiasFnrh((prev) => Math.max(0, prev - 1));
+      setNomesCortesiasFnrh((prev) => prev.filter((n) => n !== item.nomecompleto));
+    } else if (item.categoria === 'ADULTO') {
+      setAdultos((prev) => Math.max(0, prev - 1));
+    } else {
+      setCriancas((prev) => Math.max(0, prev - 1));
+      setIdadesCriancas((prev) => prev.slice(0, Math.max(0, prev.length - 1)));
+    }
+  };
 
   useEffect(() => {
     if (modoDayUse && pacotesAtivos.length > 0) {
@@ -490,9 +616,19 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   };
 
   const handleValorPagoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const textoMascarado = aplicarMascaraMoeda(e.target.value);
-    setValorPagoTexto(textoMascarado);
-    setValorPago(desformatarMoeda(textoMascarado));
+    const valorDigitado = desformatarMoeda(e.target.value);
+    const limiteMaximo = valorCalculado.total;
+
+    if (valorDigitado > limiteMaximo) {
+      setValorPago(limiteMaximo);
+      setValorPagoTexto(aplicarMascaraMoeda(limiteMaximo));
+      setErro(`O valor da entrada não pode ultrapassar o valor total da reserva (${formatarMoeda(limiteMaximo)}).`);
+      return;
+    }
+
+    setErro(null);
+    setValorPago(valorDigitado);
+    setValorPagoTexto(aplicarMascaraMoeda(valorDigitado));
   };
 
   const handleSalvar = async () => {
@@ -607,11 +743,34 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       }
 
       if (resultado.reserva?.reservaid) {
-        await FnrhService.vincularReservaAoCadastroFnrh({
-          cadastroid: cadastroidFnrh || undefined,
-          hospedeid: Number(hospedeId),
-          reservaid: resultado.reserva.reservaid,
-        });
+        const novoResId = Number(resultado.reserva.reservaid);
+        console.log('[ModalReservaRapida] Reserva salva com ID:', novoResId);
+
+        if (cadastroidFnrh) {
+          console.log('[ModalReservaRapida] Vinculando FNRH #' + cadastroidFnrh + ' à reserva #' + novoResId);
+          await FnrhService.vincularReservaAoCadastroFnrh({
+            cadastroid: cadastroidFnrh,
+            hospedeid: Number(hospedeId),
+            reservaid: novoResId,
+          });
+        }
+
+        // Grava acompanhantes adicionados diretamente na tela com reservaid
+        const novosDiretos = acompanhantesTela.filter((a) => !a.origemFnrh);
+        if (novosDiretos.length > 0) {
+          console.log('[ModalReservaRapida] Gravando acompanhantes diretos na tabela acompanhante com reservaid:', novoResId, novosDiretos);
+          await reservaService.sincronizarAcompanhantes(novoResId, {
+            novos: novosDiretos.map((a) => ({
+              nomeCompleto: a.nomecompleto,
+              documento: a.documento || null,
+              dataNascimento: a.datanascimento ? `${a.datanascimento}T12:00:00Z` : null,
+              menorIdade: a.categoria !== 'ADULTO',
+              observacoes: a.cortesia ? 'Cortesia' : a.categoria,
+              cortesia: a.cortesia,
+            })),
+            removidosIds: [],
+          });
+        }
       }
 
       if (typeof window !== 'undefined') {
@@ -619,6 +778,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       }
       setCadastroidFnrh(null);
       setHospedeId('');
+      setAcompanhantesTela([]);
       setAdultos(2);
       setCriancas(0);
       setQtdCortesiasFnrh(0);
@@ -655,8 +815,8 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               {modoDayUse
                 ? 'Reserva de Day Use (sem hospedagem)'
                 : quarto
-                ? `Quarto ${quarto.numero} - ${quarto.quantidadecamascasal ?? 0} Cama(s) Casal, ${quarto.quantidadecamassolteiro ?? 0} Cama(s) Solteiro`
-                : ''}
+                  ? `Quarto ${quarto.numero} - ${quarto.quantidadecamascasal ?? 0} Cama(s) Casal, ${quarto.quantidadecamassolteiro ?? 0} Cama(s) Solteiro`
+                  : ''}
             </p>
           </div>
           <button type="button" onClick={onFechar} className="rounded-full p-1.5 hover:bg-white/10 disabled:opacity-50 cursor-pointer" disabled={enviando}>
@@ -682,7 +842,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </div>
             </div>
 
-            {/* Data da Reserva */}
             <div>
               <label className="block space-y-1 text-xs font-semibold text-[#191c1d]">
                 <span className="flex items-center gap-1.5 text-slate-700">
@@ -699,7 +858,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </label>
             </div>
 
-            {/* Datas */}
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-semibold text-[#191c1d]">
                 <span>Check-in (09:00)</span>
@@ -740,7 +898,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </label>
             </div>
 
-            {/* Pacote */}
             <label className="space-y-1 text-xs font-semibold text-[#191c1d]">
               <span>Pacote</span>
               <select
@@ -791,7 +948,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                   </span>
                 )}
               </div>
-              
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-xs font-semibold text-[#191c1d]">
                   <span>Ad. (a part. de 12 anos)</span>
@@ -829,7 +986,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </div>
             </div>
 
-            {/* Opção Adicional: Café da Manhã (Exclusivo para Day Use) */}
             {eDayUse && (
               <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3 text-xs text-amber-950">
                 <label className="flex items-start gap-2.5 cursor-pointer select-none">
@@ -853,7 +1009,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </div>
             )}
 
-            {/* Idades das Crianças (0 a 11 anos) */}
             {criancas > 0 && (
               <div className="space-y-2 rounded-xl border border-[#c1c9bf] bg-white p-3">
                 <p className="text-[11px] font-bold text-[#414941] mb-1">
@@ -902,7 +1057,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </div>
             )}
 
-            {/* Forma de Pagamento */}
             <label className="space-y-1 text-xs font-semibold text-[#191c1d]">
               <span>Forma de pagamento</span>
               <select
@@ -1014,6 +1168,123 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </div>
             </div>
 
+            {/* Acompanhantes na Tela (vindos da FNRH ou adicionados agora) */}
+            <div className="rounded-2xl border border-[#c1c9bf] bg-[#f8f9fa] p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#191c1d] flex items-center gap-1.5">
+                  <UserPlus className="h-4 w-4 text-[#053d1e]" />
+                  Acompanhantes ({acompanhantesTela.length})
+                </span>
+                {!exibindoFormAcomp && (
+                  <button
+                    type="button"
+                    onClick={() => setExibindoFormAcomp(true)}
+                    className="px-2.5 py-1 rounded-lg bg-[#053d1e] text-white text-[11px] font-bold hover:bg-[#043017] cursor-pointer"
+                  >
+                    + Incluir Acompanhante
+                  </button>
+                )}
+              </div>
+
+              {exibindoFormAcomp && (
+                <div className="p-3 rounded-xl bg-white border border-emerald-300 space-y-2 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Nome completo *"
+                      value={nomeAcomp}
+                      onChange={(e) => setNomeAcomp(e.target.value.toUpperCase())}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-semibold uppercase"
+                    />
+                    <input
+                      type="text"
+                      placeholder="CPF ou RG (opcional)"
+                      value={docAcomp}
+                      onChange={(e) => setDocAcomp(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+                    />
+                    <input
+                      type="date"
+                      value={nascAcomp}
+                      onChange={(e) => {
+                        setNascAcomp(e.target.value);
+                        if (e.target.value) {
+                          const id = calcularIdadeNumerica(e.target.value);
+                          setCatAcomp(id <= 5 ? 'GRATIS' : id <= 11 ? 'MEIA' : 'ADULTO');
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+                    />
+                    <select
+                      value={catAcomp}
+                      onChange={(e) => setCatAcomp(e.target.value as any)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold text-[#053d1e]"
+                    >
+                      <option value="ADULTO">Adulto — Inteira (100%)</option>
+                      <option value="MEIA">Criança 6–11a — Meia (50%)</option>
+                      <option value="GRATIS">Criança 0–5a — Grátis (0%)</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold text-purple-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={cortesiaAcomp}
+                        onChange={(e) => setCortesiaAcomp(e.target.checked)}
+                        className="accent-purple-700"
+                      />
+                      Cortesia (Isento R$ 0,00)
+                    </label>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setExibindoFormAcomp(false)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAdicionarAcompanhanteNaTela}
+                        className="px-3 py-1 rounded-lg bg-[#053d1e] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Adicionar
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {acompanhantesTela.length > 0 ? (
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {acompanhantesTela.map((a) => (
+                    <div
+                      key={a.tempId}
+                      className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    >
+                      <div className="flex items-center gap-1.5 truncate">
+                        <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="font-semibold text-slate-800 truncate">{a.nomecompleto}</span>
+                        <span className="text-[10px] font-bold text-[#053d1e] bg-emerald-50 px-1.5 py-0.5 rounded shrink-0">
+                          {a.cortesia ? 'Cortesia' : a.categoria}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoverAcompanhanteDaTela(a)}
+                        className="text-red-600 hover:text-red-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remover</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">Nenhum acompanhante adicionado nesta reserva.</p>
+              )}
+            </div>
+
             {/* Card Nominal de Cortesias Aplicadas */}
             {qtdCortesiasFnrh > 0 && (
               <div className="rounded-2xl border border-purple-300 bg-purple-50/80 p-3.5 text-xs text-purple-950 space-y-1.5">
@@ -1088,9 +1359,12 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                   <span className="text-[#053d1e]">{formatarMoeda(valorCalculado.total)}</span>
                 </div>
                 <div className="flex justify-between gap-2 text-sm font-semibold pt-1 border-t border-[#e5e7eb]">
-                  <span>Entrada (50%):</span>
+                  <span>
+                    Entrada / Sinal{' '}
+                    {!preReserva && Math.abs(valorPagamento - valorMinimoEntrada) < 0.01 ? '(50%)' : '(Informado)'}:
+                  </span>
                   <span className="text-[#735c00]">
-                    {formatarMoeda(preReserva ? 0 : valorMinimoEntrada)}
+                    {formatarMoeda(valorPagamento)}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2 text-sm font-semibold">
@@ -1119,14 +1393,12 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               />
             </label>
 
-            {/* Erro */}
             {erro && (
               <div className="rounded-lg border border-[#f5c2c7] bg-[#ffdad6] px-3 py-2 text-xs font-semibold text-[#7a0a0a]">
                 {erro}
               </div>
             )}
 
-            {/* Botões */}
             <div className="flex justify-end gap-3 pt-2">
               <button
                 type="button"

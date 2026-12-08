@@ -59,6 +59,14 @@ interface ModalDetalhesFnrhProps {
   onAtualizar?: (cadastroAtualizado?: CadastroFnrh) => void;
 }
 
+const ordenarAcompanhantesAlfabeticamente = <T extends { nomecompleto?: string }>(lista: T[]): T[] => {
+  return [...lista].sort((a, b) =>
+    String(a.nomecompleto || '').trim().localeCompare(String(b.nomecompleto || '').trim(), 'pt-BR', {
+      sensitivity: 'base',
+    })
+  );
+};
+
 export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
   aberto,
   cadastro,
@@ -100,16 +108,16 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
         titularCortesia: titCortesia,
       });
 
-      setAcompanhantesEditados(
-        cadastro.acompanhantes
-          ? cadastro.acompanhantes.map((a: any) => ({
-              ...a,
-              nomecompleto: a.nomecompleto ? String(a.nomecompleto).toUpperCase() : '',
-              datanascimento: formatarParaInputDate(a.datanascimento || a.dataNascimento),
-              cortesia: Boolean(a.cortesia ?? false),
-            }))
-          : []
-      );
+      const acompsFormatados = cadastro.acompanhantes
+        ? cadastro.acompanhantes.map((a: any) => ({
+            ...a,
+            nomecompleto: a.nomecompleto ? String(a.nomecompleto).toUpperCase() : '',
+            datanascimento: formatarParaInputDate(a.datanascimento || a.dataNascimento),
+            cortesia: Boolean(a.cortesia ?? false),
+          }))
+        : [];
+
+      setAcompanhantesEditados(ordenarAcompanhantesAlfabeticamente(acompsFormatados));
       setModoEdicao(false);
       setErroEdicao(null);
       setSucessoEdicao(null);
@@ -168,10 +176,12 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
       }
     : tarifaTitularBase;
 
-  // Calcula total considerando cortesias individuais
+  // Lista de acompanhantes sempre ordenada alfabeticamente
   const listaAcompAtual = modoEdicao
     ? acompanhantesEditados
-    : ((c.acompanhantes && c.acompanhantes.length > 0) ? c.acompanhantes : acompanhantesEditados);
+    : ordenarAcompanhantesAlfabeticamente(
+        (c.acompanhantes && c.acompanhantes.length > 0) ? c.acompanhantes : acompanhantesEditados
+      );
 
   const { totalComCortesias, qtdCortesias, valorAbonadoCortesias } = (() => {
     let soma = tarifaTitular.valor;
@@ -211,8 +221,12 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
     if (!c) return;
     setGerandoPdf(true);
     try {
+      const fichaOrdenada: CadastroFnrh = {
+        ...(dadosEditados.cadastroid ? (dadosEditados as CadastroFnrh) : c),
+        acompanhantes: listaAcompAtual,
+      };
       await exportarFichaFnrhPdf(
-        dadosEditados.cadastroid ? (dadosEditados as CadastroFnrh) : c,
+        fichaOrdenada,
         reservaVinculada,
         pacotes,
         quartos,
@@ -236,7 +250,10 @@ export const ModalDetalhesFnrh: React.FC<ModalDetalhesFnrhProps> = ({
             ...dadosEditados,
             acompanhantes: listaAcompAtual,
           } as CadastroFnrh)
-        : c;
+        : ({
+            ...c,
+            acompanhantes: listaAcompAtual,
+          } as CadastroFnrh);
 
       await exportarVoucherReservaPdf({
         cadastro: cadastroParaVoucher,
@@ -372,11 +389,13 @@ Qualquer dúvida estamos à disposição!`;
       titularCortesia: flagTitularCortesia,
     };
 
-    const acompanhantesParaSalvar = acompanhantesEditados.map((a) => ({
-      ...a,
-      nomecompleto: a.nomecompleto ? String(a.nomecompleto).trim().toUpperCase() : '',
-      cortesia: Boolean(a.cortesia),
-    }));
+    const acompanhantesParaSalvar = ordenarAcompanhantesAlfabeticamente(
+      acompanhantesEditados.map((a) => ({
+        ...a,
+        nomecompleto: a.nomecompleto ? String(a.nomecompleto).trim().toUpperCase() : '',
+        cortesia: Boolean(a.cortesia),
+      }))
+    );
 
     const res = await FnrhService.atualizarCadastroFnrh(
       c.cadastroid,
@@ -503,7 +522,10 @@ Qualquer dúvida estamos à disposição!`;
             {podeEditar && !modoEdicao && (
               <button
                 type="button"
-                onClick={() => setModoEdicao(true)}
+                onClick={() => {
+                  setAcompanhantesEditados((prev) => ordenarAcompanhantesAlfabeticamente(prev));
+                  setModoEdicao(true);
+                }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5 text-emerald-300" />
@@ -955,12 +977,13 @@ Qualquer dúvida estamos à disposição!`;
             )}
           </section>
 
-          {/* Seção 3: Acompanhantes e Tarifas Individuais */}
+          {/* Seção 3: Acompanhantes e Tarifas Individuais (Ordem Alfabética) */}
           <section className="rounded-xl border border-slate-200 bg-white p-4">
             <h3 className="text-sm font-bold font-['Manrope'] text-[#053d1e] mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#053d1e]" />
                 Acompanhantes & Tarifas ({listaAcompAtual.length})
+                <span className="text-[10px] font-medium text-slate-500">(Ordem Alfabética)</span>
                 {qtdCortesias > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 text-[10px] font-bold border border-purple-300">
                     {qtdCortesias} Cortesia(s)
@@ -986,7 +1009,7 @@ Qualquer dúvida estamos à disposição!`;
                 <div className="space-y-3">
                   {acompanhantesEditados.map((acomp, idx) => (
                     <div
-                      key={idx}
+                      key={acomp.acompanhanteid || idx}
                       className={`p-3.5 rounded-xl border text-xs space-y-3 transition-colors ${
                         acomp.cortesia
                           ? 'border-purple-300 bg-purple-50/40'
@@ -1122,7 +1145,7 @@ Qualquer dúvida estamos à disposição!`;
               )
             ) : (
               <div className="space-y-2.5">
-                {/* Card do Titular */}
+                {/* Card do Titular (Sempre no topo) */}
                 {(dadosEditados.nomecompleto || c.nomecompleto) && (
                   <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/40 text-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-center">
                     <div>
@@ -1160,7 +1183,7 @@ Qualquer dúvida estamos à disposição!`;
                   </div>
                 )}
 
-                {/* Cards dos Acompanhantes */}
+                {/* Cards dos Acompanhantes (Em Ordem Alfabética) */}
                 {listaAcompAtual.length > 0 ? (
                   listaAcompAtual.map((acomp: any, idx: number) => {
                     const ehCortesia = Boolean(acomp.cortesia);
@@ -1180,7 +1203,7 @@ Qualquer dúvida estamos à disposição!`;
 
                     return (
                       <div
-                        key={idx}
+                        key={acomp.acompanhanteid || idx}
                         className={`p-3.5 rounded-xl border text-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-center ${
                           ehCortesia
                             ? 'border-purple-200 bg-purple-50/40'
@@ -1377,7 +1400,11 @@ Qualquer dúvida estamos à disposição!`;
                     setModoEdicao(false);
                     setErroEdicao(null);
                     setDadosEditados({ ...c });
-                    setAcompanhantesEditados(c.acompanhantes ? c.acompanhantes.map((a: any) => ({ ...a })) : []);
+                    setAcompanhantesEditados(
+                      c.acompanhantes
+                        ? ordenarAcompanhantesAlfabeticamente(c.acompanhantes.map((a: any) => ({ ...a })))
+                        : []
+                    );
                   }}
                   className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                 >
@@ -1408,7 +1435,10 @@ Qualquer dúvida estamos à disposição!`;
                 {podeEditar && (
                   <button
                     type="button"
-                    onClick={() => setModoEdicao(true)}
+                    onClick={() => {
+                      setAcompanhantesEditados((prev) => ordenarAcompanhantesAlfabeticamente(prev));
+                      setModoEdicao(true);
+                    }}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-900 transition-colors cursor-pointer"
                   >
                     <Edit2 className="w-4 h-4 text-emerald-700" />

@@ -24,9 +24,8 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../../contextos/ContextoHotel';
-import { reservaService } from '../../servicos/api';
-import { FnrhService } from '../../servicos/api/FnrhService';
-import { Pacote, Reserva, StatusPagamento } from '../../tipos';
+import { pagamentoService, reservaService } from '../../servicos/api';
+import { FormaPagamento, Pacote, Reserva, StatusPagamento } from '../../tipos';
 import {
   aplicarMascaraMoeda,
   calcularIdadeNumerica,
@@ -35,7 +34,6 @@ import {
   formatarMoeda
 } from '../../utilitarios/formatadores';
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -103,17 +101,14 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
   const [detalhesErroModal, setDetalhesErroModal] = useState<string | null>(null);
   const [erroCopiado, setErroCopiado] = useState(false);
 
-  // Estados para Suspensão com Crédito
   const [confirmandoSuspencao, setConfirmandoSuspencao] = useState(false);
   const [motivoSuspencao, setMotivoSuspencao] = useState('');
 
-  // Estados para Lançamento de Pagamento / Abatimento de Saldo
   const [registrandoPagamento, setRegistrandoPagamento] = useState(false);
   const [valorNovoPagamento, setValorNovoPagamento] = useState<string>('');
   const [formaNovoPagamento, setFormaNovoPagamento] = useState<string>('PIX');
   const [obsNovoPagamento, setObsNovoPagamento] = useState<string>('');
 
-  // Estados para Remarcação de Datas, Quarto e Hóspedes
   const [remarcandoDatas, setRemarcandoDatas] = useState(false);
   const [novaDataEntrada, setNovaDataEntrada] = useState('');
   const [novaDataSaida, setNovaDataSaida] = useState('');
@@ -127,11 +122,10 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
   const [novoValorTotalCustomizado, setNovoValorTotalCustomizado] = useState<boolean>(false);
   const [novasObservacoes, setNovasObservacoes] = useState<string>('');
 
-  // Pagamento complementar opcional durante a alteração de hóspedes/remarcação
   const [pagamentoComplementarRemarcacao, setPagamentoComplementarRemarcacao] = useState<string>('');
   const [formaComplementarRemarcacao, setFormaComplementarRemarcacao] = useState<string>('PIX');
 
-  // Acompanhantes carregados da API & novos acompanhantes adicionados
+  const [titularCortesia, setTitularCortesia] = useState<boolean>(false);
   const [acompanhantes, setAcompanhantes] = useState<any[]>([]);
   const [carregandoAcomp, setCarregandoAcomp] = useState(false);
   const [acompanhantesRemovidos, setAcompanhantesRemovidos] = useState<any[]>([]);
@@ -373,9 +367,12 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
       setNovoValorTotal(valorInicial);
       setNovoValorTotalTexto(aplicarMascaraMoeda(valorInicial));
       setNovoValorTotalCustomizado(false);
-      setNovasObservacoes(getVal(reserva, 'observacoes', 'observacoes') || '');
 
       const obsTexto = getVal(reserva, 'observacoes', 'observacoes') || '';
+      setNovasObservacoes(obsTexto);
+      const ehTitularCortesia = obsTexto.toUpperCase().includes('(TITULAR)') && obsTexto.toUpperCase().includes('CORTESIA');
+      setTitularCortesia(ehTitularCortesia);
+
       const idadesExtraidas = extrairIdadesDasObservacoes(obsTexto, cr);
 
       if (idadesExtraidas.length > 0) {
@@ -390,7 +387,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
     }
   }, [aberto, reserva, ehDayUse]);
 
-  // Carrega acompanhantes direto da API C# (via FnrhService)
   useEffect(() => {
     const carregarAcompanhantesDaReserva = async () => {
       if (!aberto || !reserva) {
@@ -399,28 +395,25 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         return;
       }
 
+      const resIdAtual = Number(getVal(reserva, 'reservaid', 'reservaId') || 0);
+      if (!resIdAtual) return;
+
       setCarregandoAcomp(true);
       try {
-        const resFnrh = await FnrhService.listarCadastrosFnrh();
-        if (!resFnrh.sucesso || !Array.isArray(resFnrh.dados)) {
-          setAcompanhantes([]);
-          return;
-        }
+        const resAcomps = await reservaService.listarAcompanhantesPorReserva(resIdAtual);
+        const validos = resAcomps.sucesso && Array.isArray(resAcomps.dados)
+          ? resAcomps.dados.map((a: any) => ({
+              ...a,
+              acompanhanteid: Number(a.acompanhanteid ?? a.acompanhanteId),
+              reservaid: Number(a.reservaid ?? a.reservaId),
+              nomecompleto: a.nomecompleto || a.nomeCompleto || '',
+              datanascimento: a.datanascimento || a.dataNascimento || null,
+              menoridade: Boolean(a.menoridade ?? a.menorIdade ?? false),
+              cortesia: Boolean(a.cortesia ?? false),
+            }))
+          : [];
 
-        const resId = Number(getVal(reserva, 'reservaid', 'reservaId') || 0);
-        const cadId = Number(getVal(reserva, 'cadastroid', 'cadastroId') || 0);
-        const hospId = Number(getVal(reserva, 'hospedeid', 'hospedeId') || 0);
-        const entradaRes = String(getVal(reserva, 'dataentrada', 'dataEntrada') || '').slice(0, 10);
-
-        const fnrhMatch = resFnrh.dados.find((f: any) => {
-          if (resId > 0 && Number(f.reservaid) === resId) return true;
-          if (cadId > 0 && Number(f.cadastroid) === cadId) return true;
-          const fEntrada = String(f.dataentrada || '').slice(0, 10);
-          if (hospId > 0 && Number(f.hospedeid) === hospId && fEntrada === entradaRes) return true;
-          return false;
-        });
-
-        const validos = Array.isArray(fnrhMatch?.acompanhantes) ? fnrhMatch.acompanhantes : [];
+        console.log('[ModalAcoesReserva] Acompanhantes carregados da API para reserva #' + resIdAtual, validos);
         setAcompanhantes(validos);
 
         if (validos.length > 0) {
@@ -443,7 +436,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
           }
         }
       } catch (e) {
-        console.warn('Aviso ao carregar acompanhantes da API:', e);
+        console.warn('[ModalAcoesReserva] Aviso ao carregar acompanhantes da API:', e);
       } finally {
         setCarregandoAcomp(false);
       }
@@ -599,6 +592,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
       categoria: catNovoAcomp,
     };
 
+    console.log('[ModalAcoesReserva] Novo acompanhante adicionado na tela:', novoItem);
     setNovosAcompanhantes((prev) => [...prev, novoItem]);
 
     if (catNovoAcomp === 'ADULTO') {
@@ -693,7 +687,39 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
   const hospedeNome = getVal(reserva, 'hospedenome', 'hospedeNome') || 'Hóspede';
   const codigoReserva = getVal(reserva, 'codigo', 'codigo') || '';
 
-  // Handler para somar novo pagamento ao valor já pago da reserva (UPDATE via API .NET)
+  const handleAlternarTitularCortesia = () => {
+    const proximoEstado = !titularCortesia;
+    setTitularCortesia(proximoEstado);
+
+    const proximoAdultos = proximoEstado
+      ? Math.max(0, novoAdultos - 1)
+      : novoAdultos + 1;
+
+    setNovoAdultos(proximoAdultos);
+    recalcularTotal(
+      proximoAdultos,
+      novoCriancas,
+      novoPacoteId,
+      novaDataEntrada,
+      novaDataSaida,
+      novasIdadesCriancas
+    );
+
+    const nomeTitularUpper = String(hospedeNome).trim().toUpperCase();
+    const tagTitular = `${nomeTitularUpper} (Titular)`;
+    setNovasObservacoes((prev) => {
+      if (proximoEstado) {
+        if (prev.toUpperCase().includes('(TITULAR)')) return prev;
+        return prev ? `${prev}\n[Cortesia: ${tagTitular} - R$ 0,00]` : `[Cortesia: ${tagTitular} - R$ 0,00]`;
+      } else {
+        return prev
+          .replace(new RegExp(`\\[Cortesia:\\s*${nomeTitularUpper}\\s*\\(Titular\\)\\s*-\\s*R\\$\\s*0,00\\]`, 'gi'), '')
+          .replace(new RegExp(`,?\\s*${nomeTitularUpper}\\s*\\(Titular\\)`, 'gi'), '')
+          .trim();
+      }
+    });
+  };
+
   const handleSalvarNovoPagamento = async () => {
     setErro(null);
     setDetalhesErroModal(null);
@@ -769,6 +795,20 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         setErro(mensagemErroFormatada);
         setDetalhesErroModal(JSON.stringify(resUpdate, null, 2));
         return;
+      }
+
+      const resPag = await pagamentoService.criar({
+        reservaid: resId,
+        valor: valorParcelaNum,
+        formapagamento: formaNovoPagamento as FormaPagamento,
+        status: 'PAGO',
+        datapagamento: new Date().toISOString(),
+        tipolancamento: 'SINAL_RESERVA',        
+        ativo: true,
+      });
+
+      if (!resPag.sucesso) {
+        console.warn('[ModalAcoesReserva] Reserva atualizada, mas houve aviso ao lançar pagamento:', resPag.erro);
       }
 
       await recarregarDados();
@@ -938,6 +978,48 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         return;
       }
 
+      if (valorComplementarNum > 0) {
+        await pagamentoService.criar({
+          reservaid: resId,
+          valor: valorComplementarNum,
+          formapagamento: formaComplementarRemarcacao as FormaPagamento,
+          status: 'PAGO',
+          datapagamento: new Date().toISOString(),
+          tipolancamento: 'SINAL_RESERVA',          
+          ativo: true,
+        });
+      }
+
+      if (novosAcompanhantes.length > 0 || acompanhantesRemovidos.length > 0) {
+        console.log('[ModalAcoesReserva] Sincronizando acompanhantes na reserva #' + resId, {
+          novos: novosAcompanhantes,
+          removidos: acompanhantesRemovidos,
+        });
+
+        const resSync = await reservaService.sincronizarAcompanhantes(resId, {
+          novos: novosAcompanhantes.map((a) => ({
+            nomeCompleto: a.nomecompleto,
+            documento: a.documento || null,
+            dataNascimento: a.datanascimento ? `${a.datanascimento}T12:00:00Z` : null,
+            menorIdade: a.categoria !== 'ADULTO',
+            observacoes:
+              a.categoria === 'GRATIS'
+                ? 'Criança (0-5 anos - Grátis)'
+                : a.categoria === 'MEIA'
+                  ? 'Criança (6-11 anos - Meia)'
+                  : 'Adulto',
+            cortesia: false,
+          })),
+          removidosIds: acompanhantesRemovidos
+            .map((a) => Number(a.acompanhanteid || a.id))
+            .filter((id) => id > 0),
+        });
+
+        if (!resSync.sucesso) {
+          console.error('[ModalAcoesReserva] Falha ao sincronizar acompanhantes:', resSync.erro);
+        }
+      }
+
       if (!ehDayUse) {
         const quartoAntigoId = Number(getVal(reserva, 'quartoid', 'quartoId'));
         if (statusAtual === 'CREDITO' || quartoAntigoId !== Number(quartoDestinoId)) {
@@ -1036,7 +1118,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
         <div className="relative w-full max-w-xl max-h-[92vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-[#c1c9bf] overflow-hidden my-4 animate-in fade-in zoom-in-95 duration-200">
-          {/* Cabeçalho */}
           <div className="bg-[#053d1e] px-6 py-4 text-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
               <div className="p-2 bg-white/10 rounded-xl">
@@ -1064,7 +1145,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
             </button>
           </div>
 
-          {/* Corpo com Scroll */}
           <div className="p-6 space-y-4 overflow-y-auto flex-1">
             {erro && (
               <div className="rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs text-red-900 space-y-2">
@@ -1088,7 +1168,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
               </div>
             )}
 
-            {/* Resumo da Reserva */}
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-800 text-sm flex items-center gap-2">
@@ -1159,7 +1238,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
               )}
             </div>
 
-            {/* PAINEL 0: LANÇAR PAGAMENTO ADICIONAL / ABATER SALDO */}
             {registrandoPagamento ? (
               <div className="bg-emerald-50/80 border border-emerald-300 rounded-xl p-4 space-y-3.5 animate-in fade-in">
                 <div className="flex items-center justify-between border-b border-emerald-200/80 pb-2">
@@ -1231,7 +1309,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   />
                 </div>
 
-                {/* Demonstrativo Atualizado */}
                 <div className="grid grid-cols-3 gap-2 text-center bg-white p-2.5 rounded-xl border border-emerald-200">
                   <div>
                     <span className="text-[10px] text-slate-500 block">Total da Reserva</span>
@@ -1276,7 +1353,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                 </div>
               </div>
             ) : remarcandoDatas ? (
-              /* PAINEL 1: ALTERAR HÓSPEDES / REMARCAR COM RECÁLCULO */
               <div className="bg-emerald-50/70 border border-emerald-300 rounded-xl p-4 space-y-4 animate-in fade-in">
                 <div className="flex items-center justify-between border-b border-emerald-200/80 pb-2">
                   <div className="flex items-center gap-2 text-[#053d1e] font-bold text-xs">
@@ -1299,7 +1375,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   <strong>{formatarMoeda(valorPagoNum)}</strong> já pagos ficam mantidos como abatimento direto no saldo do check-out.
                 </p>
 
-                {/* Linha 1: Datas */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
@@ -1331,7 +1406,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   </div>
                 </div>
 
-                {/* Linha 2: Acomodação (somente se não for Day Use) e Pacote */}
                 <div className={`grid grid-cols-1 ${ehDayUse ? '' : 'sm:grid-cols-2'} gap-3`}>
                   {!ehDayUse && (
                     <div>
@@ -1388,7 +1462,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   </div>
                 </div>
 
-                {/* Linha 3: Composição de Hóspedes */}
                 <div className="bg-white rounded-xl border border-[#c1c9bf] p-3 space-y-3">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
@@ -1456,7 +1529,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                     </div>
                   </div>
 
-                  {/* Idades individuais das crianças */}
                   {novoCriancas > 0 && (
                     <div className="pt-2 border-t border-slate-100 space-y-1.5">
                       <span className="text-[10px] font-bold text-slate-600 block">
@@ -1496,11 +1568,10 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                     </div>
                   )}
 
-                  {/* Lista nominal de acompanhantes */}
                   <div className="pt-2 border-t border-slate-100 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-bold text-slate-700">
-                        Acompanhantes da Reserva ({acompanhantes.length + novosAcompanhantes.length}):
+                        Integrantes da Reserva ({1 + acompanhantes.length + novosAcompanhantes.length} pessoas no total):
                       </span>
                       {!exibindoFormNovoAcomp && (
                         <button
@@ -1512,6 +1583,40 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                           <span>+ Incluir Acompanhante</span>
                         </button>
                       )}
+                    </div>
+
+                    <div className="flex items-center justify-between p-2 rounded-lg bg-[#e6f4ea]/70 border border-emerald-300 text-xs">
+                      <div className="flex items-center gap-1.5 truncate">
+                        <User className="w-3.5 h-3.5 text-[#053d1e] shrink-0" />
+                        <span className="font-extrabold text-[#053d1e] truncate">
+                          {hospedeNome}
+                        </span>
+                        <span className="text-[9px] font-extrabold bg-[#053d1e] text-white px-1.5 py-0.5 rounded shrink-0">
+                          TITULAR
+                        </span>
+                        {titularCortesia ? (
+                          <span className="text-[9px] font-bold bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded shrink-0 border border-purple-300">
+                            Cortesia (R$ 0,00)
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded shrink-0 border border-emerald-300">
+                            Inteira (Pagante)
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleAlternarTitularCortesia}
+                        title={titularCortesia ? 'Marcar titular como pagante (Inteira)' : 'Marcar titular como Cortesia (isento)'}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer shrink-0 transition-colors ${
+                          titularCortesia
+                            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                            : 'bg-purple-100 text-purple-900 hover:bg-purple-200 border border-purple-300'
+                        }`}
+                      >
+                        {titularCortesia ? 'Cobrar Inteira' : 'Dar Cortesia'}
+                      </button>
                     </div>
 
                     {exibindoFormNovoAcomp && (
@@ -1652,7 +1757,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   </div>
                 </div>
 
-                {/* Linha 4: Valor Total */}
                 <div className="bg-white rounded-xl border border-[#c1c9bf] p-3 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="block text-[11px] font-bold text-slate-800">
@@ -1693,7 +1797,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   <p className="text-[10px] text-slate-500">{detalhamentoCalculo}</p>
                 </div>
 
-                {/* Linha 5: Demonstrativo Financeiro */}
                 <div className="rounded-xl border border-emerald-200 bg-white p-3.5 space-y-3 shadow-2xs">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
@@ -1794,7 +1897,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   )}
                 </div>
 
-                {/* Linha 6: Observações */}
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     Observações da Reserva:
@@ -1808,7 +1910,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   />
                 </div>
 
-                {/* Botões do Formulário */}
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-emerald-200/60">
                   <button
                     type="button"
@@ -1833,7 +1934,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                 </div>
               </div>
             ) : confirmandoSuspencao ? (
-              /* PAINEL 2: SUSPENSÃO COM CRÉDITO */
               <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3 animate-in fade-in">
                 <div className="flex items-center gap-2 text-amber-950 font-bold text-xs">
                   <PauseCircle className="w-4 h-4 text-amber-700 shrink-0" />
@@ -1882,7 +1982,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                 </div>
               </div>
             ) : (
-              /* BOTÕES DE AÇÕES PRINCIPAIS */
               <div className="space-y-2 pt-1">
                 <span className="text-xs font-bold text-slate-700 block mb-1">Ações Operacionais Disponíveis:</span>
 
@@ -1978,7 +2077,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
               </div>
             )}
 
-            {/* Rodapé do Modal */}
             <div className="flex items-center justify-end pt-3 border-t border-slate-100">
               <button
                 type="button"
@@ -1992,7 +2090,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         </div>
       </div>
 
-      {/* MODAL DETALHADO DE ERRO HTTP 400 / BACKEND */}
       {detalhesErroModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
           <div className="relative w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl border border-rose-300 space-y-3">

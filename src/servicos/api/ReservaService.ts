@@ -9,6 +9,12 @@ export interface IReservaService {
   listarPorQuarto(quartoId: number | string): Promise<ResultadoSupabase<Reserva[]>>;
   listarPorHospede(hospedeId: number | string): Promise<ResultadoSupabase<Reserva[]>>;
   listarPorPeriodo(dataInicio: string, dataFim: string): Promise<ResultadoSupabase<Reserva[]>>;
+  listarAcompanhantesPorReserva(reservaId: number | string): Promise<ResultadoSupabase<any[]>>;
+  listarAcompanhantesPorPeriodo(dataInicio: string, dataFim: string): Promise<ResultadoSupabase<any[]>>;
+  sincronizarAcompanhantes(
+    reservaId: number | string,
+    payload: { novos: any[]; removidosIds: number[] }
+  ): Promise<ResultadoSupabase<boolean>>;
   atualizarStatus(id: number | string, status: StatusReserva): Promise<ResultadoSupabase<Reserva>>;
   realizarCheckin(id: number | string, usuarioNomeOuId: string): Promise<ResultadoSupabase<Reserva>>;
   realizarCheckout(id: number | string, usuarioNomeOuId: string): Promise<ResultadoSupabase<Reserva>>;
@@ -18,11 +24,6 @@ export interface IReservaService {
   excluir(id: number | string): Promise<ResultadoSupabase<boolean>>;
 }
 
-/**
- * Enriquece o objeto de reserva para manter compatibilidade absoluta
- * com componentes que acessam relacionamentos aninhados (quarto/hospede)
- * ou propriedades achatadas (quartocategoria/hospedenome).
- */
 function enriquecerReserva(r: any): Reserva {
   if (!r) return r;
 
@@ -87,9 +88,6 @@ function enriquecerReserva(r: any): Reserva {
 }
 
 export class ReservaService implements IReservaService {
-  /**
-   * Lista todas as reservas ativas da API REST C# .NET 8 (/api/reserva/get-lista-reserva).
-   */
   public async listar(filtros?: any): Promise<ResultadoSupabase<Reserva[]>> {
     const paramsApi: Record<string, any> = {};
     if (filtros?.dataInicio) paramsApi.dataInicio = filtros.dataInicio;
@@ -110,9 +108,6 @@ export class ReservaService implements IReservaService {
     };
   }
 
-  /**
-   * Obtém uma reserva específica por ID.
-   */
   public async obterPorId(id: number | string): Promise<ResultadoSupabase<Reserva>> {
     const resApi = await apiCliente.get<any>(`/api/reserva/get-reserva/${id}`);
     if (resApi.sucesso && resApi.dados) {
@@ -124,9 +119,6 @@ export class ReservaService implements IReservaService {
     return resApi;
   }
 
-  /**
-   * Obtém uma reserva pelo código identificador (ex: RES-037115).
-   */
   public async obterPorCodigo(codigo: string): Promise<ResultadoSupabase<Reserva>> {
     const resApi = await apiCliente.get<any>(`/api/reserva/get-reserva-por-codigo/${encodeURIComponent(codigo)}`);
     if (resApi.sucesso && resApi.dados) {
@@ -138,9 +130,6 @@ export class ReservaService implements IReservaService {
     return resApi;
   }
 
-  /**
-   * Lista reservas ativas de um quarto físico.
-   */
   public async listarPorQuarto(quartoId: number | string): Promise<ResultadoSupabase<Reserva[]>> {
     const resApi = await apiCliente.get<any[]>(`/api/reserva/listar-por-quarto/${quartoId}`);
     if (resApi.sucesso && Array.isArray(resApi.dados)) {
@@ -157,9 +146,6 @@ export class ReservaService implements IReservaService {
     };
   }
 
-  /**
-   * Lista reservas de um hóspede específico.
-   */
   public async listarPorHospede(hospedeId: number | string): Promise<ResultadoSupabase<Reserva[]>> {
     const resApi = await apiCliente.get<any[]>(`/api/reserva/listar-por-hospede/${hospedeId}`);
     if (resApi.sucesso && Array.isArray(resApi.dados)) {
@@ -176,16 +162,28 @@ export class ReservaService implements IReservaService {
     };
   }
 
-  /**
-   * Lista reservas sobrepostas a um determinado intervalo de datas.
-   */
   public async listarPorPeriodo(dataInicio: string, dataFim: string): Promise<ResultadoSupabase<Reserva[]>> {
     return this.listar({ dataInicio, dataFim, apenasAtivos: true });
   }
 
-  /**
-   * Verifica conflito de agendamento de um quarto no período.
-   */
+  public async listarAcompanhantesPorReserva(reservaId: number | string): Promise<ResultadoSupabase<any[]>> {
+    console.log('[ReservaService] Buscando acompanhantes da reserva:', reservaId);
+    return await apiCliente.get<any[]>(`/api/reserva/${reservaId}/acompanhantes`);
+  }
+
+  public async listarAcompanhantesPorPeriodo(dataInicio: string, dataFim: string): Promise<ResultadoSupabase<any[]>> {
+    console.log('[ReservaService] Buscando acompanhantes por período:', { dataInicio, dataFim });
+    return await apiCliente.get<any[]>('/api/reserva/acompanhantes-por-periodo', { dataInicio, dataFim });
+  }
+
+  public async sincronizarAcompanhantes(
+    reservaId: number | string,
+    payload: { novos: any[]; removidosIds: number[] }
+  ): Promise<ResultadoSupabase<boolean>> {
+    console.log('[ReservaService] Sincronizando acompanhantes na reserva:', reservaId, payload);
+    return await apiCliente.post<boolean>(`/api/reserva/${reservaId}/sincronizar-acompanhantes`, payload);
+  }
+
   public async verificarConflito(
     quartoId: number,
     dataEntrada: string,
@@ -203,9 +201,6 @@ export class ReservaService implements IReservaService {
     return await apiCliente.post<any>('/api/reserva/verificar-conflito', payload);
   }
 
-  /**
-   * Calcula a disponibilidade de todos os quartos no período.
-   */
   public async calcularDisponibilidadeQuartos(
     dataEntrada: string,
     dataSaida: string,
@@ -216,9 +211,6 @@ export class ReservaService implements IReservaService {
     return await apiCliente.get<any[]>('/api/reserva/calcular-disponibilidade-quartos', params);
   }
 
-  /**
-   * Cria uma nova reserva.
-   */
   public async criar(reserva: Partial<Reserva>): Promise<ResultadoSupabase<Reserva>> {
     const {
       quartocategoria,
@@ -268,9 +260,6 @@ export class ReservaService implements IReservaService {
     return resApi;
   }
 
-  /**
-   * Atualiza uma reserva existente.
-   */
   public async atualizar(id: number | string, reserva: Partial<Reserva>): Promise<ResultadoSupabase<Reserva>> {
     const {
       quartocategoria,
@@ -303,7 +292,6 @@ export class ReservaService implements IReservaService {
     if (dadosBanco.horarioprevistochegada !== undefined) payloadApi.horarioPrevistoChegada = dadosBanco.horarioprevistochegada;
     if (dadosBanco.horarioprevistasaida !== undefined) payloadApi.horarioPrevistoSaida = dadosBanco.horarioprevistasaida;
 
-    // Campos de Check-in e Check-out
     if (dadosBanco.checkinrealizadoem !== undefined) payloadApi.checkinRealizadoEm = dadosBanco.checkinrealizadoem;
     if (dadosBanco.checkinRealizadoEm !== undefined) payloadApi.checkinRealizadoEm = dadosBanco.checkinRealizadoEm;
     if (dadosBanco.checkoutrealizadoem !== undefined) payloadApi.checkoutRealizadoEm = dadosBanco.checkoutrealizadoem;
@@ -334,7 +322,6 @@ export class ReservaService implements IReservaService {
     if (dadosBanco.observacoesCheckout !== undefined) payloadApi.observacoesCheckout = dadosBanco.observacoesCheckout;
     if (dadosBanco.datareserva !== undefined) payloadApi.dataReserva = dadosBanco.datareserva;
 
-    // Se faltarem campos obrigatórios exigidos pelo backend C# ReservaPutDto, busca a reserva atual no banco
     const camposObrigatoriosFaltando =
       !payloadApi.codigo ||
       !payloadApi.quartoId ||
@@ -381,7 +368,6 @@ export class ReservaService implements IReservaService {
       }
     }
 
-    // Normalização das datas para formato ISO com meio-dia UTC
     if (payloadApi.dataEntrada && String(payloadApi.dataEntrada).length === 10) {
       payloadApi.dataEntrada = `${payloadApi.dataEntrada}T12:00:00Z`;
     }
@@ -392,7 +378,6 @@ export class ReservaService implements IReservaService {
       payloadApi.dataReserva = `${payloadApi.dataReserva}T12:00:00Z`;
     }
 
-    // Normalização de horários TimeSpan ("HH:mm" -> "HH:mm:ss")
     if (typeof payloadApi.horarioPrevistoChegada === 'string' && payloadApi.horarioPrevistoChegada.trim().length === 5) {
       payloadApi.horarioPrevistoChegada = `${payloadApi.horarioPrevistoChegada.trim()}:00`;
     }
@@ -410,9 +395,6 @@ export class ReservaService implements IReservaService {
     return resApi;
   }
 
-  /**
-   * Atualiza o status da reserva.
-   */
   public async atualizarStatus(id: number | string, status: StatusReserva): Promise<ResultadoSupabase<Reserva>> {
     if (status === 'CANCELADA') {
       const resApi = await apiCliente.patch<any>(`/api/reserva/cancelar-reserva/${id}`);
@@ -423,9 +405,6 @@ export class ReservaService implements IReservaService {
     return this.atualizar(id, { statusreserva: status });
   }
 
-  /**
-   * Realiza o check-in do hóspede na reserva.
-   */
   public async realizarCheckin(id: number | string, usuario: string): Promise<ResultadoSupabase<Reserva>> {
     const resApi = await apiCliente.patch<any>(`/api/reserva/checkin/${id}`, { usuario });
     if (resApi.sucesso && resApi.dados) {
@@ -438,9 +417,6 @@ export class ReservaService implements IReservaService {
     });
   }
 
-  /**
-   * Realiza o check-out do hóspede na reserva.
-   */
   public async realizarCheckout(id: number | string, usuario: string): Promise<ResultadoSupabase<Reserva>> {
     const resApi = await apiCliente.patch<any>(`/api/reserva/checkout/${id}`, { usuario });
     if (resApi.sucesso && resApi.dados) {
@@ -453,9 +429,6 @@ export class ReservaService implements IReservaService {
     });
   }
 
-  /**
-   * Desativa/cancela uma reserva.
-   */
   public async desativar(id: number | string): Promise<ResultadoSupabase<Reserva>> {
     const resApi = await apiCliente.patch<any>(`/api/reserva/cancelar-reserva/${id}`);
     if (resApi.sucesso && resApi.dados) {
@@ -464,9 +437,6 @@ export class ReservaService implements IReservaService {
     return this.atualizar(id, { ativo: false });
   }
 
-  /**
-   * Exclui permanentemente uma reserva.
-   */
   public async excluir(id: number | string): Promise<ResultadoSupabase<boolean>> {
     const res = await apiCliente.delete<any>(`/api/reserva/delete-reserva/${id}`);
     return {

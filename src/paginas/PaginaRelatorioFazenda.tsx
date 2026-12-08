@@ -1,19 +1,14 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Building2,
-  Users,
   DollarSign,
   Printer,
   Calendar,
-  CheckCircle2,
   Phone,
   Copy,
   Check,
   Utensils,
-  Bed,
   Info,
-  CalendarDays,
-  FileSpreadsheet,
   Download,
   BookOpen
 } from 'lucide-react';
@@ -22,8 +17,7 @@ import autoTable from 'jspdf-autotable';
 import logoTucanoImg from '../imagens/logo-tucano-transparente.png';
 import { useHotel } from '../contextos/ContextoHotel';
 import { formatarMoeda, formatarData } from '../utilitarios/formatadores';
-import { hospedeService } from '../servicos/api';
-import { FnrhService } from '../servicos/api/FnrhService';
+import { hospedeService, reservaService } from '../servicos/api';
 import { Hospede } from '../tipos';
 
 type AbaRelatorio = 'QUARTOS' | 'REFEITORIO' | 'FINANCEIRO';
@@ -206,7 +200,7 @@ export const exportarManualOperacionalPdf = async () => {
   doc.save('Hotel_Fazenda_Anew_Manual_Operacional.pdf');
 };
 
-const calcularIdade = (dataNascStr?: string): number | null => {
+const calcularIdade = (dataNascStr?: string | null): number | null => {
   if (!dataNascStr) return null;
   const dataLimpa = String(dataNascStr).split('T')[0].split(' ')[0];
   const partes = dataLimpa.split('-');
@@ -228,7 +222,7 @@ const calcularIdade = (dataNascStr?: string): number | null => {
 export const PaginaRelatorioFazenda: React.FC = () => {
   const { reservas, quartos, hospedes } = useHotel();
   const [abaAtiva, setAbaAtiva] = useState<AbaRelatorio>('QUARTOS');
-  const [cadastrosFnrhApi, setCadastrosFnrhApi] = useState<any[]>([]);
+  const [acompanhantesPeriodo, setAcompanhantesPeriodo] = useState<any[]>([]);
   const [hospedesLive, setHospedesLive] = useState<Hospede[]>([]);
   const [copiadoWhatsApp, setCopiadoWhatsApp] = useState<boolean>(false);
 
@@ -252,24 +246,27 @@ export const PaginaRelatorioFazenda: React.FC = () => {
   const [dataInicio, setDataInicio] = useState<string>(fdsPadrao.inicio);
   const [dataFim, setDataFim] = useState<string>(fdsPadrao.fim);
 
-  // Carrega cadastros FNRH e acompanhantes direto da API .NET (sem depender de RLS do Supabase)
+  // Carrega acompanhantes direto da tabela acompanhante (via reservaid) e hóspedes da API .NET
   const carregarDadosCompletos = useCallback(async () => {
     try {
-      const [resFnrh, resHosp] = await Promise.all([
-        FnrhService.listarCadastrosFnrh(),
+      const [resAcomps, resHosp] = await Promise.all([
+        reservaService.listarAcompanhantesPorPeriodo(dataInicio, dataFim),
         hospedeService.listar({ apenasAtivos: true }),
       ]);
 
-      if (resFnrh.sucesso && Array.isArray(resFnrh.dados)) {
-        setCadastrosFnrhApi(resFnrh.dados);
+      if (resAcomps.sucesso && Array.isArray(resAcomps.dados)) {
+        setAcompanhantesPeriodo(resAcomps.dados);
+      } else {
+        setAcompanhantesPeriodo([]);
       }
+
       if (resHosp.dados) {
         setHospedesLive(resHosp.dados as Hospede[]);
       }
     } catch (err) {
-      console.warn('[PaginaRelatorioFazenda] Erro ao carregar fichas FNRH da API:', err);
+      console.warn('[PaginaRelatorioFazenda] Erro ao carregar acompanhantes e hóspedes da API:', err);
     }
-  }, []);
+  }, [dataInicio, dataFim]);
 
   useEffect(() => {
     carregarDadosCompletos();
@@ -294,29 +291,30 @@ export const PaginaRelatorioFazenda: React.FC = () => {
     });
   }, [reservas, dataInicio, dataFim]);
 
-  // Enriquece as reservas com TODOS os hóspedes físicos (incluindo cortesias) para a cozinha/refeitório
+  // Enriquece as reservas com titular (hospede) + acompanhantes (acompanhante via reservaid)
   const reservasEnriquecidas = useMemo(() => {
     return reservasDoPeriodo.map(reserva => {
       const quarto = quartos?.find(q => String(q.quartoid) === String(reserva.quartoid));
       const titular = mapaHospedes.get(Number(reserva.hospedeid));
-      const entradaRes = (reserva.dataentrada || '').split('T')[0];
 
-      // Localiza a ficha FNRH correspondente a esta reserva
-      const fnrhVinculada = cadastrosFnrhApi.find((f: any) => {
-        if (f.reservaid && Number(f.reservaid) === Number(reserva.reservaid)) return true;
-        if (reserva.cadastroid && Number(f.cadastroid) === Number(reserva.cadastroid)) return true;
-        const fEntrada = (f.dataentrada || '').split('T')[0];
-        if (f.hospedeid && Number(f.hospedeid) === Number(reserva.hospedeid) && fEntrada === entradaRes) return true;
-        return false;
-      });
+      const acompsDaReserva = (acompanhantesPeriodo || [])
+        .filter((a: any) => Number(a.reservaid ?? a.reservaId) === Number(reserva.reservaid))
+        .map((a: any) => ({
+          acompanhanteid: Number(a.acompanhanteid ?? a.acompanhanteId),
+          cadastroid: (a.cadastroid ?? a.cadastroId) ? Number(a.cadastroid ?? a.cadastroId) : null,
+          reservaid: Number(a.reservaid ?? a.reservaId),
+          nomecompleto: a.nomecompleto || a.nomeCompleto || a.nome || '',
+          documento: a.documento || '',
+          datanascimento: a.datanascimento || a.dataNascimento || null,
+          menoridade: Boolean(a.menoridade ?? a.menorIdade ?? false),
+          observacoes: a.observacoes || '',
+          cortesia: Boolean(a.cortesia ?? false),
+        }));
 
-      const acompsDaReserva: any[] = Array.isArray(fnrhVinculada?.acompanhantes)
-        ? fnrhVinculada.acompanhantes
-        : [];
-
-      const dataNascTitular = fnrhVinculada?.datanascimento || titular?.datanascimento;
-      const idadeTitular = calcularIdade(dataNascTitular);
-      const titularCortesia = Boolean(fnrhVinculada?.titular_cortesia ?? fnrhVinculada?.titularCortesia ?? false);
+      const idadeTitular = calcularIdade(titular?.datanascimento);
+      const obsReserva = String(reserva.observacoes || '').toUpperCase();
+      const titularCortesia =
+        obsReserva.includes('(TITULAR)') && obsReserva.includes('CORTESIA');
 
       let adultosCalc = 0;
       let criancasMeiaCalc = 0;
@@ -368,8 +366,8 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         ...reserva,
         quartoCodigo: quarto?.codigoidentificador || reserva.quartocodigo || reserva.quartonumero || 'S/N',
         quartoCategoria: quarto?.categoria || 'Standard',
-        titularNome: reserva.hospedenome || fnrhVinculada?.nomecompleto || titular?.nomecompleto || 'Hóspede',
-        titularTelefone: reserva.hospedetelefone || fnrhVinculada?.telefone || titular?.telefone || titular?.whatsapp || '',
+        titularNome: reserva.hospedenome || titular?.nomecompleto || 'Hóspede',
+        titularTelefone: reserva.hospedetelefone || titular?.telefone || titular?.whatsapp || '',
         acompanhantes: acompsDaReserva,
         qtdAdultos,
         qtdCriancasMeia,
@@ -381,7 +379,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         saldoPendente,
       };
     }).sort((a, b) => (a.quartoCodigo || '').localeCompare(b.quartoCodigo || ''));
-  }, [reservasDoPeriodo, quartos, mapaHospedes, cadastrosFnrhApi]);
+  }, [reservasDoPeriodo, quartos, mapaHospedes, acompanhantesPeriodo]);
 
   // Agrupamento exclusivo por Bloco B, C e D
   const quartosPorBloco = useMemo(() => {
@@ -491,10 +489,10 @@ export const PaginaRelatorioFazenda: React.FC = () => {
 
   // Exportação nativa direta em PDF com jsPDF + autotable
   const exportarPdfDireto = async () => {
-    const nomeAba = abaAtiva === 'QUARTOS' 
-      ? 'Ocupacao_Quartos' 
-      : abaAtiva === 'REFEITORIO' 
-      ? 'Relacao_Refeitorio' 
+    const nomeAba = abaAtiva === 'QUARTOS'
+      ? 'Ocupacao_Quartos'
+      : abaAtiva === 'REFEITORIO'
+      ? 'Relacao_Refeitorio'
       : 'Valores_a_Receber';
 
     const tituloAba = abaAtiva === 'QUARTOS'

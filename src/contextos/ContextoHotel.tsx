@@ -164,7 +164,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
   const [autenticado, setAutenticado] = useState<boolean>(false);
   const [paginaAtual, setPaginaAtual] = useState<PaginaNavegacao>('login');
   const [abaDashboard, setAbaDashboard] = useState<'VISAO_GERAL' | 'RELATORIO_FAZENDA'>('VISAO_GERAL');
-  
+
   // 1º USO DO obterDataLocalISO: Garante data do sistema correta sem UTC
   const [dataSistema] = useState<string>(obterDataLocalISO());
 
@@ -447,6 +447,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
     const reservaParaInserir = {
       codigo: (novaReserva as any).codigo || `RES-${Date.now().toString().slice(-6)}`,
       hospedeid: Number(novaReserva.hospedeid),
+      cadastroid: novaReserva.cadastroid ? Number(novaReserva.cadastroid) : undefined, // <-- FALTAVA ESTA LINHA
       quartoid: Number(eDayUse ? (quartoDayUse ? quartoDayUse.quartoid : 17) : quarto.quartoid),
       adultos: novaReserva.adultos || 1,
       criancas: novaReserva.criancas || 0,
@@ -762,13 +763,13 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
         prev.map((res: any) =>
           Number(res.reservaid ?? res.reservaId) === idReserva
             ? {
-                ...res,
-                ...payloadPutDto,
-                checkinrealizadoem: dataHoraCheckin,
-                checkinRealizadoEm: dataHoraCheckin,
-                statusreserva: 'HOSPEDADO',
-                statusReserva: 'HOSPEDADO',
-              }
+              ...res,
+              ...payloadPutDto,
+              checkinrealizadoem: dataHoraCheckin,
+              checkinRealizadoEm: dataHoraCheckin,
+              statusreserva: 'HOSPEDADO',
+              statusReserva: 'HOSPEDADO',
+            }
             : res
         )
       );
