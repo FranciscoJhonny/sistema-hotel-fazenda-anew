@@ -1,9 +1,28 @@
 import { Reserva, StatusReserva } from '../../tipos';
-import { ResultadoSupabase } from './types';
 import { apiCliente } from './apiCliente';
+import { ResultadoSupabase } from './types';
+
+export interface ResultadoPaginadoReservas {
+  itens: Reserva[];
+  totalRegistros: number;
+  paginaAtual: number;
+  tamanhoPagina: number;
+  totalPaginas: number;
+}
+
+export interface FiltrosPaginadosReservas {
+  pagina: number;
+  tamanhoPagina?: number;
+  busca?: string;
+  dataInicio?: string;
+  dataFim?: string;
+  status?: string;
+  quartoId?: string | number;
+}
 
 export interface IReservaService {
   listar(filtros?: any): Promise<ResultadoSupabase<Reserva[]>>;
+  listarPaginado(filtros: FiltrosPaginadosReservas): Promise<ResultadoSupabase<ResultadoPaginadoReservas>>;
   obterPorId(id: number | string): Promise<ResultadoSupabase<Reserva>>;
   obterPorCodigo(codigo: string): Promise<ResultadoSupabase<Reserva>>;
   listarPorQuarto(quartoId: number | string): Promise<ResultadoSupabase<Reserva[]>>;
@@ -33,6 +52,8 @@ function enriquecerReserva(r: any): Reserva {
   const nomeHospede = r.hospedeNome || r.hospedenome || r.hospede?.nomecompleto || '';
   const telHospede = r.hospedeTelefone || r.hospedetelefone || r.hospede?.telefone || '';
   const emailHospede = r.hospedeEmail || r.hospedeemail || r.hospede?.email || '';
+  const cpfHospede = r.hospedeCpf || r.hospedecpf || r.hospede?.cpf || '';
+  const totalConsumos = Number(r.totalConsumos ?? r.totalconsumos ?? 0);
 
   const checkinEm = r.checkinRealizadoEm || r.checkinrealizadoem || undefined;
   const checkoutEm = r.checkoutRealizadoEm || r.checkoutrealizadoem || undefined;
@@ -54,6 +75,8 @@ function enriquecerReserva(r: any): Reserva {
     valorpago: Number(r.valorpago !== undefined ? r.valorpago : (r.valorPago || 0)),
     valorPago: Number(r.valorpago !== undefined ? r.valorpago : (r.valorPago || 0)),
     saldo: Number(r.saldo !== undefined ? r.saldo : 0),
+    totalConsumos,
+    totalconsumos: totalConsumos,
     quartocategoria: categoria,
     quartoCategoria: categoria,
     quartonumero: numero,
@@ -66,6 +89,8 @@ function enriquecerReserva(r: any): Reserva {
     hospedeTelefone: telHospede,
     hospedeemail: emailHospede,
     hospedeEmail: emailHospede,
+    hospedecpf: cpfHospede,
+    hospedeCpf: cpfHospede,
     checkinrealizadoem: checkinEm,
     checkinRealizadoEm: checkinEm,
     checkinusuario: checkinUser,
@@ -83,6 +108,7 @@ function enriquecerReserva(r: any): Reserva {
       nomecompleto: nomeHospede,
       telefone: telHospede,
       email: emailHospede,
+      cpf: cpfHospede,
     },
   } as unknown as Reserva;
 }
@@ -104,7 +130,52 @@ export class ReservaService implements IReservaService {
       sucesso: resApi.sucesso,
       dados: [],
       erro: resApi.erro,
-      statusHttp: resApi.statusHttp
+      statusHttp: resApi.statusHttp,
+    };
+  }
+
+  public async listarPaginado(
+    filtros: FiltrosPaginadosReservas
+  ): Promise<ResultadoSupabase<ResultadoPaginadoReservas>> {
+    const params: Record<string, any> = {
+      pagina: filtros.pagina || 1,
+      tamanhoPagina: filtros.tamanhoPagina || 15,
+    };
+
+    if (filtros.busca?.trim()) params.busca = filtros.busca.trim();
+    if (filtros.dataInicio) params.dataInicio = filtros.dataInicio;
+    if (filtros.dataFim) params.dataFim = filtros.dataFim;
+    if (filtros.status && filtros.status !== 'TODOS') params.status = filtros.status;
+    if (filtros.quartoId && filtros.quartoId !== 'TODOS') params.quartoId = Number(filtros.quartoId);
+
+    const resApi = await apiCliente.get<any>('/api/reserva/paginado', params);
+    if (resApi.sucesso && resApi.dados) {
+      const dados = resApi.dados;
+      const listaBruta = dados.itens || dados.Itens || [];
+      return {
+        sucesso: true,
+        statusHttp: resApi.statusHttp,
+        dados: {
+          itens: listaBruta.map(enriquecerReserva),
+          totalRegistros: Number(dados.totalRegistros ?? dados.TotalRegistros ?? 0),
+          paginaAtual: Number(dados.paginaAtual ?? dados.PaginaAtual ?? 1),
+          tamanhoPagina: Number(dados.tamanhoPagina ?? dados.TamanhoPagina ?? 15),
+          totalPaginas: Math.max(1, Number(dados.totalPaginas ?? dados.TotalPaginas ?? 1)),
+        },
+      };
+    }
+
+    return {
+      sucesso: false,
+      erro: resApi.erro,
+      statusHttp: resApi.statusHttp,
+      dados: {
+        itens: [],
+        totalRegistros: 0,
+        paginaAtual: 1,
+        tamanhoPagina: filtros.tamanhoPagina || 15,
+        totalPaginas: 1,
+      },
     };
   }
 
@@ -142,7 +213,7 @@ export class ReservaService implements IReservaService {
       sucesso: resApi.sucesso,
       dados: [],
       erro: resApi.erro,
-      statusHttp: resApi.statusHttp
+      statusHttp: resApi.statusHttp,
     };
   }
 
@@ -158,7 +229,7 @@ export class ReservaService implements IReservaService {
       sucesso: resApi.sucesso,
       dados: [],
       erro: resApi.erro,
-      statusHttp: resApi.statusHttp
+      statusHttp: resApi.statusHttp,
     };
   }
 
@@ -167,12 +238,10 @@ export class ReservaService implements IReservaService {
   }
 
   public async listarAcompanhantesPorReserva(reservaId: number | string): Promise<ResultadoSupabase<any[]>> {
-    console.log('[ReservaService] Buscando acompanhantes da reserva:', reservaId);
     return await apiCliente.get<any[]>(`/api/reserva/${reservaId}/acompanhantes`);
   }
 
   public async listarAcompanhantesPorPeriodo(dataInicio: string, dataFim: string): Promise<ResultadoSupabase<any[]>> {
-    console.log('[ReservaService] Buscando acompanhantes por período:', { dataInicio, dataFim });
     return await apiCliente.get<any[]>('/api/reserva/acompanhantes-por-periodo', { dataInicio, dataFim });
   }
 
@@ -180,7 +249,6 @@ export class ReservaService implements IReservaService {
     reservaId: number | string,
     payload: { novos: any[]; removidosIds: number[] }
   ): Promise<ResultadoSupabase<boolean>> {
-    console.log('[ReservaService] Sincronizando acompanhantes na reserva:', reservaId, payload);
     return await apiCliente.post<boolean>(`/api/reserva/${reservaId}/sincronizar-acompanhantes`, payload);
   }
 
@@ -247,7 +315,7 @@ export class ReservaService implements IReservaService {
       statusPagamento: dadosLimpos.statuspagamento || dadosLimpos.statusPagamento || 'PENDENTE',
       observacoes: dadosLimpos.observacoes || null,
       horarioPrevistoChegada: dadosLimpos.horarioprevistochegada || dadosLimpos.horarioPrevistoChegada || null,
-      horarioPrevistoSaida: dadosLimpos.horarioprevistasaida || dadosLimpos.horarioPrevistoSaida || null,
+      horarioPrevistoSaida: dadosLimpos.horarioprevistosaida || dadosLimpos.horarioPrevistoSaida || null,
     };
 
     const resApi = await apiCliente.post<any>('/api/reserva/post-reserva', payloadApi);
@@ -290,7 +358,7 @@ export class ReservaService implements IReservaService {
     if (dadosBanco.formapagamento !== undefined) payloadApi.formaPagamento = dadosBanco.formapagamento;
     if (dadosBanco.statuspagamento !== undefined) payloadApi.statusPagamento = dadosBanco.statuspagamento;
     if (dadosBanco.horarioprevistochegada !== undefined) payloadApi.horarioPrevistoChegada = dadosBanco.horarioprevistochegada;
-    if (dadosBanco.horarioprevistasaida !== undefined) payloadApi.horarioPrevistoSaida = dadosBanco.horarioprevistasaida;
+    if (dadosBanco.horarioprevistosaida !== undefined) payloadApi.horarioPrevistoSaida = dadosBanco.horarioprevistosaida;
 
     if (dadosBanco.checkinrealizadoem !== undefined) payloadApi.checkinRealizadoEm = dadosBanco.checkinrealizadoem;
     if (dadosBanco.checkinRealizadoEm !== undefined) payloadApi.checkinRealizadoEm = dadosBanco.checkinRealizadoEm;
@@ -443,8 +511,15 @@ export class ReservaService implements IReservaService {
       sucesso: res.sucesso,
       dados: res.sucesso,
       erro: res.erro,
-      statusHttp: res.statusHttp
+      statusHttp: res.statusHttp,
     };
+  }
+  public async listarConsumosPorReserva(reservaId: number | string): Promise<ResultadoSupabase<any[]>> {
+    return await apiCliente.get<any[]>(`/api/reserva/${reservaId}/consumos`);
+  }
+
+  public async listarPagamentosPorReserva(reservaId: number | string): Promise<ResultadoSupabase<any[]>> {
+    return await apiCliente.get<any[]>(`/api/reserva/${reservaId}/pagamentos`);
   }
 }
 

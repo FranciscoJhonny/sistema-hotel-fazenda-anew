@@ -16,11 +16,10 @@ import {
   Users,
   X
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../contextos/ContextoHotel';
-import { obterClienteSupabase } from '../lib/supabaseCliente';
-import { FnrhService } from '../servicos/api/FnrhService';
-import { ConsumoExtra, Hospede, Pagamento, Quarto, Reserva } from '../tipos';
+import { reservaService } from '../servicos/api';
+import { Hospede, Quarto, Reserva } from '../tipos';
 import {
   calcularIdade,
   formatarCpf,
@@ -32,7 +31,7 @@ import { Validate } from '../utilitarios/validate';
 
 const ITENS_POR_PAGINA = 15;
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (Supabase)
+// Helper universal para compatibilidade camelCase (.NET) e lowercase
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -43,8 +42,7 @@ const calcularDiasInclusivos = (dataEntradaStr?: string, dataSaidaStr?: string):
   if (!dataEntradaStr || !dataSaidaStr) return 1;
   const dEnt = String(dataEntradaStr).slice(0, 10).trim();
   const dSai = String(dataSaidaStr).slice(0, 10).trim();
-  if (!dEnt || !dSai) return 1;
-  if (dEnt === dSai) return 1;
+  if (!dEnt || !dSai || dEnt === dSai) return 1;
 
   const [anoE, mesE, diaE] = dEnt.split('-').map(Number);
   const [anoS, mesS, diaS] = dSai.split('-').map(Number);
@@ -59,8 +57,6 @@ interface ModalDetalhesReservaProps {
   reserva: Reserva | null;
   quarto: Quarto | null;
   hospede: Hospede | null;
-  consumos: ConsumoExtra[];
-  pagamentos: Pagamento[];
   onFechar: () => void;
 }
 
@@ -69,15 +65,14 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
   reserva,
   quarto,
   hospede,
-  consumos,
-  pagamentos,
   onFechar,
 }) => {
   const [acompanhantes, setAcompanhantes] = useState<any[]>([]);
-  const [carregandoAcomp, setCarregandoAcomp] = useState(false);
+  const [consumosLojinha, setConsumosLojinha] = useState<any[]>([]);
+  const [pagamentosReserva, setPagamentosReserva] = useState<any[]>([]);
+  const [carregandoDetalhes, setCarregandoDetalhes] = useState(false);
   const [tooltipPendenteAberto, setTooltipPendenteAberto] = useState(false);
 
-  // Fecha o tooltip se clicar fora dele
   useEffect(() => {
     const fecharAoClicarFora = (e: MouseEvent) => {
       const alvo = e.target as HTMLElement;
@@ -93,83 +88,53 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
     setTooltipPendenteAberto(false);
   }, [aberto, reserva]);
 
+  // Busca acompanhantes, consumos e pagamentos diretamente da API .NET sob demanda
   useEffect(() => {
-    if (reserva && aberto) {
-      const carregarAcompanhantes = async () => {
-        setCarregandoAcomp(true);
-        const resId = Number(getVal(reserva, 'reservaid', 'reservaId'));
-        const hospId = Number(getVal(reserva, 'hospedeid', 'hospedeId'));
-        const cadId = Number(getVal(reserva, 'cadastroid', 'cadastroId') || 0);
-
-        const mapUnico = new Map<string, any>();
-
-        // 0. Verifica se já veio embutido no objeto reserva
-        const embutidos = getVal(reserva, 'acompanhantes', 'acompanhantes') || [];
-        if (Array.isArray(embutidos)) {
-          embutidos.forEach((a: any) => {
-            const chave = `${String(a.nomecompleto || '').trim().toLowerCase()}_${a.datanascimento || ''}`;
-            mapUnico.set(chave, a);
-          });
-        }
-
-        try {
-          // 1. Tenta buscar via API FNRH (caso exista ficha vinculada)
-          const resFnrh = await FnrhService.listarCadastrosFnrh().catch(() => ({ sucesso: false, dados: [] }));
-          if (resFnrh && resFnrh.dados && Array.isArray(resFnrh.dados)) {
-            const fichaMatch = resFnrh.dados.find(
-              (c: any) =>
-                Number(getVal(c, 'reservaid', 'reservaId')) === resId ||
-                (cadId > 0 && Number(getVal(c, 'cadastroid', 'cadastroId')) === cadId)
-            );
-            const listaFnrh = fichaMatch ? getVal(fichaMatch, 'acompanhantes', 'acompanhantes') || [] : [];
-            listaFnrh.forEach((a: any) => {
-              const chave = `${String(a.nomecompleto || '').trim().toLowerCase()}_${a.datanascimento || ''}`;
-              if (!mapUnico.has(chave)) mapUnico.set(chave, a);
-            });
-          }
-
-          // 2. Complementa com consulta direta no Supabase se disponível
-          const cliente = obterClienteSupabase();
-          if (cliente && mapUnico.size === 0) {
-            let { data: acompOficial } = await cliente
-              .from('acompanhante')
-              .select('*')
-              .eq('reservaid', resId);
-
-            if (!acompOficial || acompOficial.length === 0) {
-              const { data: acompFnrh } = await cliente
-                .from('cadastro_fnrh_acompanhante')
-                .select('*')
-                .eq('reservaid', resId);
-              acompOficial = acompFnrh || [];
-            }
-
-            if ((!acompOficial || acompOficial.length === 0) && hospId) {
-              const { data: acompHospede } = await cliente
-                .from('acompanhante')
-                .select('*')
-                .eq('cadastroid', hospId);
-              if (acompHospede && acompHospede.length > 0) {
-                acompOficial = acompHospede;
-              }
-            }
-
-            (acompOficial || []).forEach((a: any) => {
-              const chave = `${String(a.nomecompleto || '').trim().toLowerCase()}_${a.datanascimento || ''}`;
-              if (!mapUnico.has(chave)) mapUnico.set(chave, a);
-            });
-          }
-
-          setAcompanhantes(Array.from(mapUnico.values()));
-        } catch (e) {
-          console.warn('[ModalReserva] Erro ao carregar acompanhantes:', e);
-        } finally {
-          setCarregandoAcomp(false);
-        }
-      };
-
-      carregarAcompanhantes();
+    if (!aberto || !reserva) {
+      setAcompanhantes([]);
+      setConsumosLojinha([]);
+      setPagamentosReserva([]);
+      return;
     }
+
+    let ativo = true;
+    const carregarDetalhesReserva = async () => {
+      setCarregandoDetalhes(true);
+      const resId = Number(getVal(reserva, 'reservaid', 'reservaId'));
+
+      try {
+        const embutidos = getVal(reserva, 'acompanhantes', 'acompanhantes');
+        const temEmbutidos = Array.isArray(embutidos) && embutidos.length > 0;
+
+        const [resAcomp, resConsumos, resPagamentos] = await Promise.all([
+          temEmbutidos
+            ? Promise.resolve({ sucesso: true, dados: embutidos })
+            : reservaService.listarAcompanhantesPorReserva(resId),
+          reservaService.listarConsumosPorReserva(resId),
+          reservaService.listarPagamentosPorReserva(resId),
+        ]);
+
+        if (!ativo) return;
+
+        setAcompanhantes(resAcomp.sucesso && Array.isArray(resAcomp.dados) ? resAcomp.dados : []);
+        setConsumosLojinha(resConsumos.sucesso && Array.isArray(resConsumos.dados) ? resConsumos.dados : []);
+        setPagamentosReserva(resPagamentos.sucesso && Array.isArray(resPagamentos.dados) ? resPagamentos.dados : []);
+      } catch (e) {
+        console.warn('[ModalReserva] Erro ao carregar detalhes da reserva na API:', e);
+        if (ativo) {
+          setAcompanhantes([]);
+          setConsumosLojinha([]);
+          setPagamentosReserva([]);
+        }
+      } finally {
+        if (ativo) setCarregandoDetalhes(false);
+      }
+    };
+
+    carregarDetalhesReserva();
+    return () => {
+      ativo = false;
+    };
   }, [reserva, aberto]);
 
   if (!aberto || !reserva) return null;
@@ -184,25 +149,24 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
   const formaPag = getVal(reserva, 'formapagamento', 'formaPagamento') || 'PIX';
   const obsRes = getVal(reserva, 'observacoes', 'observacoes');
 
-  // Filtra pagamentos e consumos
-  const consumosReserva = consumos.filter((c: any) => String(getVal(c, 'reservaid', 'reservaId')) === String(resId));
-  const pagamentosReserva = pagamentos.filter((p: any) => String(getVal(p, 'reservaid', 'reservaId')) === String(resId));
+  const quartoCodigo = quarto?.codigoidentificador || quarto?.numero || getVal(reserva, 'quartocodigo', 'quartoCodigo') || getVal(reserva, 'quartonumero', 'quartoNumero') || '--';
+  const quartoCategoria = quarto?.categoria || getVal(reserva, 'quartocategoria', 'quartoCategoria') || 'Standard';
+  const hospedeNome = hospede?.nomecompleto || getVal(hospede, 'nomecompleto', 'nomeCompleto') || getVal(reserva, 'hospedenome', 'hospedeNome') || 'Nome não informado';
+  const hospedeCpf = hospede?.cpf || getVal(hospede, 'cpf', 'cpf') || getVal(reserva, 'hospedecpf', 'hospedeCpf');
+  const hospedeTel = hospede?.telefone || getVal(hospede, 'telefone', 'telefone') || getVal(reserva, 'hospedetelefone', 'hospedeTelefone');
+  const hospedeEmail = hospede?.email || getVal(hospede, 'email', 'email') || getVal(reserva, 'hospedeemail', 'hospedeEmail');
 
-  // Separa consumos da Lojinha/Consumo extra
-  const consumosLojinha = consumosReserva;
   const vlrLojinha = consumosLojinha.reduce((acc, c: any) => acc + Number(getVal(c, 'valortotal', 'valorTotal') || 0), 0);
   const pagLojinha = pagamentosReserva
-    .filter((p: any) => getVal(p, 'tipolancamento', 'tipoLancamento') === 'CONSUMO_EXTRA')
-    .reduce((acc, p: any) => acc + Number(p.valor || 0), 0);
+    .filter((p: any) => String(getVal(p, 'tipolancamento', 'tipoLancamento') || '').toUpperCase() === 'CONSUMO_EXTRA')
+    .reduce((acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0), 0);
 
-  // Valores da diária/hospedagem
   const vlrReserva = Number(getVal(reserva, 'valortotal', 'valorTotal') || 0);
   const pagReserva = Number(getVal(reserva, 'valorpago', 'valorPago') || 0);
 
-  // Lançamentos no check-out
   const pagCheckout = pagamentosReserva
-    .filter((p: any) => getVal(p, 'tipolancamento', 'tipoLancamento') === 'SALDO_RESERVA')
-    .reduce((acc, p: any) => acc + Number(p.valor || 0), 0);
+    .filter((p: any) => String(getVal(p, 'tipolancamento', 'tipoLancamento') || '').toUpperCase() === 'SALDO_RESERVA')
+    .reduce((acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0), 0);
   const vlrCheckout = Math.max(0, (vlrReserva - pagReserva) + (vlrLojinha - pagLojinha));
 
   const totalGeral = vlrReserva + vlrLojinha;
@@ -211,18 +175,12 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
 
   const numDiarias = calcularDiasInclusivos(dataEntrada, dataSaida);
   const dataReservaExibicao = dataReserva ? formatarData(dataReserva) : '--';
-
-  const handleImprimir = () => {
-    window.print();
-  };
-
   const ehCredito = statusRes === 'CREDITO';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
       <div className="bg-white rounded-2xl border border-[#c1c9bf] shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col max-h-[90vh] my-8 animate-in fade-in zoom-in-95 duration-200">
-
-        {/* Cabeçalho do Comprovante/Conferência */}
+        {/* Cabeçalho */}
         <div className="bg-[#053d1e] text-white px-6 py-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white/10 rounded-xl">
@@ -230,16 +188,13 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="font-['Manrope'] text-lg font-bold">
-                  Reserva #{codigoRes}
-                </h2>
-                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${ehCredito ? 'bg-amber-100 text-amber-950 border border-amber-300' : 'bg-white/20 text-white'
-                  }`}>
+                <h2 className="font-['Manrope'] text-lg font-bold">Reserva #{codigoRes}</h2>
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${ehCredito ? 'bg-amber-100 text-amber-950 border border-amber-300' : 'bg-white/20 text-white'}`}>
                   {ehCredito ? 'CRÉDITO' : statusRes}
                 </span>
               </div>
               <p className="text-xs text-white/80 mt-0.5">
-                Quarto: <strong className="text-white">{quarto?.codigoidentificador || quarto?.numero || '--'}</strong> ({quarto?.categoria || 'Standard'}) • Data Reserva: {dataReservaExibicao}
+                Quarto: <strong className="text-white">{quartoCodigo}</strong> ({quartoCategoria}) • Data Reserva: {dataReservaExibicao}
               </p>
             </div>
           </div>
@@ -247,7 +202,7 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleImprimir}
+              onClick={() => window.print()}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors cursor-pointer"
             >
               <Printer className="w-4 h-4 text-emerald-300" />
@@ -262,10 +217,8 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
           </div>
         </div>
 
-        {/* Conteúdo com Scroll */}
+        {/* Conteúdo */}
         <div className="p-6 overflow-y-auto space-y-6 flex-1 text-slate-800">
-
-          {/* Banner de Crédito Ativo se aplicável */}
           {ehCredito && (
             <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-xs font-medium text-amber-950 flex items-center gap-3">
               <PauseCircle className="w-6 h-6 text-amber-700 shrink-0" />
@@ -288,29 +241,27 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div>
                 <span className="text-slate-500 block">Hóspede Titular</span>
-                <span className="font-bold text-slate-900 text-sm block">
-                  {hospede?.nomecompleto || getVal(reserva, 'hospedeatualnome', 'hospedeAtualNome') || getVal(reserva, 'hospedenome', 'hospedeNome') || 'Nome não informado'}
-                </span>
+                <span className="font-bold text-slate-900 text-sm block">{hospedeNome}</span>
               </div>
 
               <div>
                 <span className="text-slate-500 block">CPF / Documento</span>
                 <span className="font-semibold text-slate-900 font-mono">
-                  {hospede?.cpf ? formatarCpf(hospede.cpf) : '--'}
+                  {hospedeCpf ? formatarCpf(hospedeCpf) : '--'}
                 </span>
               </div>
 
               <div>
                 <span className="text-slate-500 block">Telefone / WhatsApp</span>
                 <span className="font-semibold text-slate-900">
-                  {hospede?.telefone ? formatarTelefone(hospede.telefone) : '--'}
+                  {hospedeTel ? formatarTelefone(hospedeTel) : '--'}
                 </span>
               </div>
 
               <div>
                 <span className="text-slate-500 block">E-mail</span>
                 <span className="font-semibold text-slate-900 truncate block">
-                  {hospede?.email || '--'}
+                  {hospedeEmail || '--'}
                 </span>
               </div>
 
@@ -323,9 +274,7 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
 
               <div className="pt-2 border-t border-slate-100">
                 <span className="text-slate-500 block">Check-out Previsto</span>
-                <span className="font-bold text-slate-800">
-                  {formatarData(dataSaida)}
-                </span>
+                <span className="font-bold text-slate-800">{formatarData(dataSaida)}</span>
               </div>
 
               <div className="pt-2 border-t border-slate-100">
@@ -337,9 +286,7 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
 
               <div className="pt-2 border-t border-slate-100">
                 <span className="text-slate-500 block">Forma de Pagamento</span>
-                <span className="font-bold text-emerald-800">
-                  {formaPag}
-                </span>
+                <span className="font-bold text-emerald-800">{formaPag}</span>
               </div>
             </div>
 
@@ -350,20 +297,22 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
                 Acompanhantes Vinculados ({acompanhantes.length})
               </h4>
 
-              {carregandoAcomp ? (
+              {carregandoDetalhes ? (
                 <div className="text-xs text-slate-500 py-2 italic">Carregando acompanhantes...</div>
               ) : acompanhantes.length === 0 ? (
                 <div className="text-xs text-slate-400 py-1.5 italic">Nenhum acompanhante cadastrado nesta reserva.</div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   {acompanhantes.map((acomp, index) => {
+                    const nomeAcomp = getVal(acomp, 'nomecompleto', 'nomeCompleto') || 'Sem nome';
+                    const docAcomp = getVal(acomp, 'documento', 'documento');
                     const dtNasc = getVal(acomp, 'datanascimento', 'dataNascimento');
                     return (
-                      <div key={index} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                      <div key={getVal(acomp, 'acompanhanteid', 'acompanhanteId') || index} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                         <div>
-                          <span className="font-bold text-slate-800 block">{acomp.nomecompleto}</span>
+                          <span className="font-bold text-slate-800 block">{nomeAcomp}</span>
                           <span className="text-[11px] text-slate-500">
-                            {acomp.documento ? `Doc: ${acomp.documento}` : 'Sem documento'} •{' '}
+                            {docAcomp ? `Doc: ${docAcomp}` : 'Sem documento'} •{' '}
                             {dtNasc ? `Nasc: ${formatarData(dtNasc)}` : 'Idade N/I'}
                           </span>
                         </div>
@@ -387,8 +336,7 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
               Conferência Financeira & Consumos
             </h3>
 
-            {/* Tabela de Resumo Financeiro */}
-            <div className="overflow-visible rounded-xl border border-slate-200 mb-4">
+            <div className={`overflow-visible rounded-xl border border-slate-200 mb-4 transition-opacity ${carregandoDetalhes ? 'opacity-60' : 'opacity-100'}`}>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
@@ -439,10 +387,8 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
                               <span className="underline decoration-dotted decoration-amber-700 underline-offset-2">
                                 PENDENTE
                               </span>
-                              <span className="text-[10px] text-amber-800 select-none">✨</span>
                             </button>
 
-                            {/* Tooltip no padrão escuro do sistema */}
                             {tooltipPendenteAberto && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
@@ -493,7 +439,9 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
                 Detalhamento dos Produtos da Lojinha / Consumo Extra ({consumosLojinha.length})
               </h4>
 
-              {consumosLojinha.length === 0 ? (
+              {carregandoDetalhes ? (
+                <p className="text-xs text-slate-500 italic">Carregando consumos da lojinha...</p>
+              ) : consumosLojinha.length === 0 ? (
                 <p className="text-xs text-slate-500 italic">Nenhum consumo de lojinha registrado nesta estadia.</p>
               ) : (
                 <div className="overflow-x-auto">
@@ -508,12 +456,12 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {consumosLojinha.map((item: any, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50">
+                        <tr key={getVal(item, 'consumoid', 'consumoId') || idx} className="hover:bg-slate-50">
                           <td className="py-2 px-3 font-medium text-slate-800">
-                            {item.descricao || 'Produto sem nome'}
+                            {getVal(item, 'descricao', 'descricao') || 'Produto sem nome'}
                           </td>
                           <td className="py-2 px-3 text-center font-bold text-slate-700">
-                            {item.quantidade || 1}
+                            {getVal(item, 'quantidade', 'quantidade') || 1}
                           </td>
                           <td className="py-2 px-3 text-right text-slate-600">
                             {formatarMoeda(getVal(item, 'valorunitario', 'valorUnitario') || 0)}
@@ -537,7 +485,6 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
               )}
             </div>
 
-            {/* Observações da Reserva */}
             {obsRes && (
               <div className="mt-3 p-3 rounded-xl border border-slate-200 bg-amber-50/50 text-xs text-slate-700">
                 <span className="font-bold text-slate-800">Observações da Reserva:</span> {obsRes}
@@ -546,7 +493,7 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
           </section>
         </div>
 
-        {/* Rodapé com Ações */}
+        {/* Rodapé */}
         <div className="bg-slate-50 border-t border-slate-200 px-6 py-4 flex items-center justify-end shrink-0">
           <button
             type="button"
@@ -562,16 +509,14 @@ const ModalDetalhesReserva: React.FC<ModalDetalhesReservaProps> = ({
 };
 
 export const PaginaReservasAnteriores: React.FC = () => {
-  const { reservas, quartos, hospedes, consumosExtras, pagamentos, recarregarDados } = useHotel();
+  const { quartos, hospedes } = useHotel();
 
-  // Estados dos campos de formulário (antes de clicar em Pesquisar)
   const [buscaInput, setBuscaInput] = useState('');
   const [dataInicioInput, setDataInicioInput] = useState('');
   const [dataFimInput, setDataFimInput] = useState('');
   const [statusFiltroInput, setStatusFiltroInput] = useState('TODOS');
   const [quartoFiltroInput, setQuartoFiltroInput] = useState('TODOS');
 
-  // Estados dos filtros aplicados (disparados ao clicar em Pesquisar ou mudar selects)
   const [filtrosAplicados, setFiltrosAplicados] = useState({
     busca: '',
     dataInicio: '',
@@ -582,27 +527,60 @@ export const PaginaReservasAnteriores: React.FC = () => {
 
   const [erroFiltroData, setErroFiltroData] = useState<string | null>(null);
   const [paginaAtual, setPaginaAtual] = useState<number>(1);
-  const [carregandoAtualizacao, setCarregandoAtualizacao] = useState(false);
-
+  const [reservasPagina, setReservasPagina] = useState<Reserva[]>([]);
+  const [totalRegistros, setTotalRegistros] = useState<number>(0);
+  const [totalPaginas, setTotalPaginas] = useState<number>(1);
+  const [carregandoLista, setCarregandoLista] = useState<boolean>(false);
   const [reservaSelecionada, setReservaSelecionada] = useState<Reserva | null>(null);
 
-  const handleRecarregar = async () => {
-    setCarregandoAtualizacao(true);
+  // Mapas O(1) como complemento aos dados do JOIN
+  const quartosMap = useMemo(() => {
+    const map = new Map<string, Quarto>();
+    quartos.forEach((q: any) => map.set(String(getVal(q, 'quartoid', 'quartoId')), q));
+    return map;
+  }, [quartos]);
+
+  const hospedesMap = useMemo(() => {
+    const map = new Map<string, Hospede>();
+    hospedes.forEach((h: any) => map.set(String(getVal(h, 'hospedeid', 'hospedeId')), h));
+    return map;
+  }, [hospedes]);
+
+  const carregarPaginaReservas = useCallback(async () => {
+    setCarregandoLista(true);
     try {
-      await recarregarDados();
+      const res = await reservaService.listarPaginado({
+        pagina: paginaAtual,
+        tamanhoPagina: ITENS_POR_PAGINA,
+        busca: filtrosAplicados.busca,
+        dataInicio: filtrosAplicados.dataInicio,
+        dataFim: filtrosAplicados.dataFim,
+        status: filtrosAplicados.status,
+        quartoId: filtrosAplicados.quarto,
+      });
+
+      if (res.sucesso && res.dados) {
+        setReservasPagina(res.dados.itens);
+        setTotalRegistros(res.dados.totalRegistros);
+        setTotalPaginas(Math.max(1, res.dados.totalPaginas));
+      }
+    } catch (e) {
+      console.error('[PaginaReservas] Erro ao buscar página de reservas:', e);
     } finally {
-      setCarregandoAtualizacao(false);
+      setCarregandoLista(false);
     }
-  };
+  }, [paginaAtual, filtrosAplicados]);
+
+  useEffect(() => {
+    carregarPaginaReservas();
+  }, [carregarPaginaReservas]);
 
   const handleAlterarDataInicio = (novaData: string) => {
     setDataInicioInput(novaData);
     setErroFiltroData(null);
     if (novaData && dataFimInput) {
       const fimAjustado = Validate.ajustarDataFimSeNecessario(novaData, dataFimInput);
-      if (fimAjustado !== dataFimInput) {
-        setDataFimInput(fimAjustado);
-      }
+      if (fimAjustado !== dataFimInput) setDataFimInput(fimAjustado);
     }
   };
 
@@ -621,7 +599,6 @@ export const PaginaReservasAnteriores: React.FC = () => {
 
   const handlePesquisar = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-
     if (dataInicioInput && dataFimInput) {
       const check = Validate.periodoDatas(dataInicioInput, dataFimInput, {
         permitirMesmoDia: true,
@@ -635,6 +612,7 @@ export const PaginaReservasAnteriores: React.FC = () => {
     }
 
     setErroFiltroData(null);
+    setPaginaAtual(1);
     setFiltrosAplicados({
       busca: buscaInput,
       dataInicio: dataInicioInput,
@@ -642,7 +620,6 @@ export const PaginaReservasAnteriores: React.FC = () => {
       status: statusFiltroInput,
       quarto: quartoFiltroInput,
     });
-    setPaginaAtual(1);
   };
 
   const handleLimparFiltros = () => {
@@ -652,6 +629,7 @@ export const PaginaReservasAnteriores: React.FC = () => {
     setStatusFiltroInput('TODOS');
     setQuartoFiltroInput('TODOS');
     setErroFiltroData(null);
+    setPaginaAtual(1);
     setFiltrosAplicados({
       busca: '',
       dataInicio: '',
@@ -659,7 +637,6 @@ export const PaginaReservasAnteriores: React.FC = () => {
       status: 'TODOS',
       quarto: 'TODOS',
     });
-    setPaginaAtual(1);
   };
 
   const temFiltroAtivo = Boolean(
@@ -670,103 +647,27 @@ export const PaginaReservasAnteriores: React.FC = () => {
     filtrosAplicados.quarto !== 'TODOS'
   );
 
-  const reservasFiltradas = useMemo(() => {
-    return reservas
-      .filter((r: any) => {
-        const qId = String(getVal(r, 'quartoid', 'quartoId') || '');
-        const statusUpper = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase();
-        const dEnt = String(getVal(r, 'dataentrada', 'dataEntrada') || '').slice(0, 10);
-        const dSai = String(getVal(r, 'datasaida', 'dataSaida') || '').slice(0, 10);
-
-        if (filtrosAplicados.quarto !== 'TODOS' && qId !== filtrosAplicados.quarto) {
-          return false;
-        }
-
-        if (filtrosAplicados.status !== 'TODOS' && statusUpper !== filtrosAplicados.status) {
-          return false;
-        }
-
-        // Filtro por Período (Data Início e Data Fim)
-        if (filtrosAplicados.dataInicio && filtrosAplicados.dataFim) {
-          if (dEnt && dSai) {
-            const foraDoPeriodo = dSai < filtrosAplicados.dataInicio || dEnt > filtrosAplicados.dataFim;
-            if (foraDoPeriodo) return false;
-          } else if (dEnt) {
-            if (dEnt < filtrosAplicados.dataInicio || dEnt > filtrosAplicados.dataFim) return false;
-          }
-        } else if (filtrosAplicados.dataInicio) {
-          if ((dSai || dEnt) < filtrosAplicados.dataInicio) return false;
-        } else if (filtrosAplicados.dataFim) {
-          if (dEnt > filtrosAplicados.dataFim) return false;
-        }
-
-        if (filtrosAplicados.busca.trim()) {
-          const termo = filtrosAplicados.busca.toLowerCase().trim();
-          const termoNumeros = filtrosAplicados.busca.replace(/\D/g, '');
-          const codigo = String(getVal(r, 'codigo', 'codigo') || '').toLowerCase();
-          const idReserva = String(getVal(r, 'reservaid', 'reservaId') || '');
-          const hId = String(getVal(r, 'hospedeid', 'hospedeId') || '');
-          const h = hospedes.find((item: any) => String(getVal(item, 'hospedeid', 'hospedeId')) === hId);
-          const nomeHospede = String(h?.nomecompleto || getVal(r, 'hospedeatualnome', 'hospedeAtualNome') || getVal(r, 'hospedenome', 'hospedeNome') || '').toLowerCase();
-          const cpfHospede = String(h?.cpf || '').replace(/\D/g, '');
-          const q = quartos.find((item: any) => String(getVal(item, 'quartoid', 'quartoId')) === qId);
-          const numQuarto = String(q?.numero || q?.codigoidentificador || '').toLowerCase();
-
-          const bateu =
-            codigo.includes(termo) ||
-            idReserva.includes(termo) ||
-            nomeHospede.includes(termo) ||
-            (termoNumeros && cpfHospede.includes(termoNumeros)) ||
-            numQuarto.includes(termo);
-
-          if (!bateu) return false;
-        }
-
-        return true;
-      })
-      .sort((a: any, b: any) => {
-        const dA = String(getVal(a, 'dataentrada', 'dataEntrada') || '');
-        const dB = String(getVal(b, 'dataentrada', 'dataEntrada') || '');
-        return dB.localeCompare(dA);
-      });
-  }, [reservas, quartos, hospedes, filtrosAplicados]);
-
-  // Controle de Paginação (Padrão do Sistema)
-  const totalPaginas = Math.max(1, Math.ceil(reservasFiltradas.length / ITENS_POR_PAGINA));
-
-  useEffect(() => {
-    if (paginaAtual > totalPaginas) {
-      setPaginaAtual(totalPaginas);
-    }
-  }, [totalPaginas, paginaAtual]);
-
-  const reservasPaginadas = useMemo(() => {
-    const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
-    return reservasFiltradas.slice(inicio, inicio + ITENS_POR_PAGINA);
-  }, [reservasFiltradas, paginaAtual]);
-
   const quartoDaReservaSelecionada = useMemo(() => {
     if (!reservaSelecionada) return null;
     const qId = String(getVal(reservaSelecionada, 'quartoid', 'quartoId') || '');
-    return quartos.find((q: any) => String(getVal(q, 'quartoid', 'quartoId')) === qId) || null;
-  }, [reservaSelecionada, quartos]);
+    return quartosMap.get(qId) || null;
+  }, [reservaSelecionada, quartosMap]);
 
   const hospedeDaReservaSelecionada = useMemo(() => {
     if (!reservaSelecionada) return null;
     const hId = String(getVal(reservaSelecionada, 'hospedeid', 'hospedeId') || '');
-    return hospedes.find((h: any) => String(getVal(h, 'hospedeid', 'hospedeId')) === hId) || null;
-  }, [reservaSelecionada, hospedes]);
+    return hospedesMap.get(hId) || null;
+  }, [reservaSelecionada, hospedesMap]);
 
   const statusBadgeStyle = (status: string) => {
     switch (status) {
       case 'PRE_RESERVA':
+      case 'CREDITO':
         return 'bg-amber-100 text-amber-900 border-amber-300';
       case 'RESERVADO':
         return 'bg-blue-100 text-blue-900 border-blue-300';
       case 'HOSPEDADO':
         return 'bg-emerald-100 text-emerald-900 border-emerald-300';
-      case 'CREDITO':
-        return 'bg-amber-100 text-amber-900 border-amber-300';
       case 'CONCLUIDA':
         return 'bg-slate-100 text-slate-800 border-slate-300';
       case 'CANCELADA':
@@ -778,37 +679,34 @@ export const PaginaReservasAnteriores: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Cabeçalho da Página */}
+      {/* Cabeçalho */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#c1c9bf] bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2.5 bg-[#e6f4ea] text-[#053d1e] rounded-xl">
-              <CalendarDays className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="font-['Manrope'] text-2xl font-bold text-[#191c1d]">Reservas</h1>
-              <p className="text-xs text-[#717971]">
-                Visão completa e conferência de todas as reservas do hotel (Pré-reservas, Reservados, Hospedados, Crédito e Concluídas)
-              </p>
-            </div>
+        <div className="flex items-center gap-2.5">
+          <div className="p-2.5 bg-[#e6f4ea] text-[#053d1e] rounded-xl">
+            <CalendarDays className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="font-['Manrope'] text-2xl font-bold text-[#191c1d]">Reservas</h1>
+            <p className="text-xs text-[#717971]">
+              Visão completa e conferência de todas as reservas do hotel (Pré-reservas, Reservados, Hospedados, Crédito e Concluídas)
+            </p>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={handleRecarregar}
-          disabled={carregandoAtualizacao}
+          onClick={carregarPaginaReservas}
+          disabled={carregandoLista}
           className="flex items-center gap-2 rounded-xl border border-[#c1c9bf] bg-white px-4 py-2.5 text-xs font-bold text-[#191c1d] hover:bg-[#f0f1f1] transition-colors cursor-pointer shrink-0"
         >
-          <RefreshCw className={`w-4 h-4 ${carregandoAtualizacao ? 'animate-spin' : ''}`} />
-          <span>Atualizar Dados</span>
+          <RefreshCw className={`w-4 h-4 ${carregandoLista ? 'animate-spin' : ''}`} />
+          <span>Atualizar Lista</span>
         </button>
       </div>
 
-      {/* Barra de Filtros e Pesquisa */}
+      {/* Filtros */}
       <form onSubmit={handlePesquisar} className="space-y-2">
         <div className="flex flex-wrap xl:flex-nowrap items-center gap-2.5">
-          {/* 1. Campo Buscar Compacto */}
           <div className="relative w-full sm:w-56 lg:w-64 shrink-0">
             <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-400" />
             <input
@@ -820,7 +718,6 @@ export const PaginaReservasAnteriores: React.FC = () => {
             />
           </div>
 
-          {/* 2. Pílula de Datas (DE ... ATÉ ...) igual ao padrão */}
           <div
             className={`flex items-center gap-2 rounded-full border bg-white px-3.5 py-1.5 shadow-2xs shrink-0 ${
               erroFiltroData ? 'border-red-400 bg-red-50/30' : 'border-[#c1c9bf]'
@@ -843,15 +740,14 @@ export const PaginaReservasAnteriores: React.FC = () => {
             />
           </div>
 
-          {/* 3. Dropdown Status */}
           <div className="w-full sm:w-44 shrink-0">
             <select
               value={statusFiltroInput}
               onChange={(e) => {
                 const novoStatus = e.target.value;
                 setStatusFiltroInput(novoStatus);
-                setFiltrosAplicados((prev) => ({ ...prev, status: novoStatus }));
                 setPaginaAtual(1);
+                setFiltrosAplicados((prev) => ({ ...prev, status: novoStatus }));
               }}
               className="w-full px-3.5 py-2 rounded-full border border-[#c1c9bf] bg-white text-xs font-semibold text-slate-800 outline-none focus:border-[#053d1e] shadow-2xs cursor-pointer"
             >
@@ -865,15 +761,14 @@ export const PaginaReservasAnteriores: React.FC = () => {
             </select>
           </div>
 
-          {/* 4. Dropdown Quartos */}
           <div className="w-full sm:w-48 shrink-0">
             <select
               value={quartoFiltroInput}
               onChange={(e) => {
                 const novoQuarto = e.target.value;
                 setQuartoFiltroInput(novoQuarto);
-                setFiltrosAplicados((prev) => ({ ...prev, quarto: novoQuarto }));
                 setPaginaAtual(1);
+                setFiltrosAplicados((prev) => ({ ...prev, quarto: novoQuarto }));
               }}
               className="w-full px-3.5 py-2 rounded-full border border-[#c1c9bf] bg-white text-xs font-semibold text-slate-800 outline-none focus:border-[#053d1e] shadow-2xs cursor-pointer"
             >
@@ -889,10 +784,10 @@ export const PaginaReservasAnteriores: React.FC = () => {
             </select>
           </div>
 
-          {/* 5. Botão Pesquisar */}
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white shadow-xs transition-colors cursor-pointer shrink-0"
+            disabled={carregandoLista}
+            className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white shadow-xs transition-colors cursor-pointer shrink-0 disabled:opacity-60"
           >
             <Search className="w-3.5 h-3.5" />
             <span>Pesquisar</span>
@@ -919,21 +814,24 @@ export const PaginaReservasAnteriores: React.FC = () => {
         )}
       </form>
 
-      {/* Tabela de Listagem de Reservas */}
+      {/* Tabela */}
       <div className="bg-white border border-[#c1c9bf] rounded-2xl shadow-xs overflow-hidden">
-        {reservasFiltradas.length === 0 ? (
+        {carregandoLista && reservasPagina.length === 0 ? (
+          <div className="p-12 text-center text-slate-500">
+            <RefreshCw className="w-8 h-8 text-[#053d1e] animate-spin mx-auto mb-3" />
+            <p className="text-xs font-semibold text-slate-600">Carregando reservas...</p>
+          </div>
+        ) : reservasPagina.length === 0 ? (
           <div className="p-12 text-center text-slate-500">
             <Calendar className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-            <h3 className="text-sm font-bold text-slate-800 font-['Manrope']">
-              Nenhuma reserva encontrada
-            </h3>
+            <h3 className="text-sm font-bold text-slate-800 font-['Manrope']">Nenhuma reserva encontrada</h3>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
               Nenhum registro corresponde aos filtros selecionados.
             </p>
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className={`overflow-x-auto transition-opacity ${carregandoLista ? 'opacity-60' : 'opacity-100'}`}>
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider">
@@ -947,8 +845,8 @@ export const PaginaReservasAnteriores: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {reservasPaginadas.map((r: any) => {
-                    const rId = getVal(r, 'reservaid', 'reservaId');
+                  {reservasPagina.map((r: any) => {
+                    const rId = String(getVal(r, 'reservaid', 'reservaId') || '');
                     const qId = String(getVal(r, 'quartoid', 'quartoId') || '');
                     const hId = String(getVal(r, 'hospedeid', 'hospedeId') || '');
                     const statusUpper = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase();
@@ -956,41 +854,38 @@ export const PaginaReservasAnteriores: React.FC = () => {
                     const dSai = getVal(r, 'datasaida', 'dataSaida');
                     const dRes = getVal(r, 'datareserva', 'dataReserva') || getVal(r, 'datainclusao', 'dataInclusao');
 
-                    const q = quartos.find((item: any) => String(getVal(item, 'quartoid', 'quartoId')) === qId);
-                    const h = hospedes.find((item: any) => String(getVal(item, 'hospedeid', 'hospedeId')) === hId);
-                    const consumosR = consumosExtras.filter((c: any) => String(getVal(c, 'reservaid', 'reservaId')) === String(rId));
-                    const totalConsumos = consumosR.reduce((acc, curr: any) => acc + Number(getVal(curr, 'valortotal', 'valorTotal') || 0), 0);
+                    const q = quartosMap.get(qId);
+                    const h = hospedesMap.get(hId);
+                    const cpfExibicao = h?.cpf || getVal(r, 'hospedecpf', 'hospedeCpf');
+                    const totalConsumos = Number(getVal(r, 'totalconsumos', 'totalConsumos') || 0);
                     const totalGastoCalculado = Number(getVal(r, 'valortotal', 'valorTotal') || 0) + totalConsumos;
                     const numDiarias = calcularDiasInclusivos(dEnt, dSai);
                     const labelStatus = statusUpper === 'CREDITO' ? 'CRÉDITO' : statusUpper;
 
                     return (
                       <tr key={rId} className="hover:bg-slate-50/80 transition-colors">
-                        {/* Quarto */}
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-slate-900 bg-slate-100 border border-slate-200 px-2 py-1 rounded-lg">
-                              {q?.codigoidentificador || q?.numero || '--'}
+                              {q?.codigoidentificador || q?.numero || getVal(r, 'quartocodigo', 'quartoCodigo') || getVal(r, 'quartonumero', 'quartoNumero') || '--'}
                             </span>
                             <span className="text-[11px] text-slate-500 font-medium">
-                              {q?.categoria || 'Standard'}
+                              {q?.categoria || getVal(r, 'quartocategoria', 'quartoCategoria') || 'Standard'}
                             </span>
                           </div>
                         </td>
 
-                        {/* Hóspede */}
                         <td className="py-3.5 px-4">
                           <div>
                             <span className="font-bold text-slate-900 block">
-                              {h?.nomecompleto || getVal(r, 'hospedeatualnome', 'hospedeAtualNome') || getVal(r, 'hospedenome', 'hospedeNome') || 'Hóspede não informado'}
+                              {h?.nomecompleto || getVal(r, 'hospedenome', 'hospedeNome') || 'Hóspede não informado'}
                             </span>
                             <span className="text-[11px] text-slate-500 font-mono">
-                              {h?.cpf ? formatarCpf(h.cpf) : (getVal(r, 'codigo', 'codigo') || `#RES-${rId}`)}
+                              {cpfExibicao ? formatarCpf(cpfExibicao) : (getVal(r, 'codigo', 'codigo') || `#RES-${rId}`)}
                             </span>
                           </div>
                         </td>
 
-                        {/* Período */}
                         <td className="py-3.5 px-4">
                           <div>
                             <span className="font-semibold text-slate-800 block">
@@ -1002,39 +897,33 @@ export const PaginaReservasAnteriores: React.FC = () => {
                           </div>
                         </td>
 
-                        {/* Data da Reserva */}
                         <td className="py-3.5 px-4">
                           <span className="font-medium text-slate-700">
                             {dRes ? formatarData(dRes) : '--'}
                           </span>
                         </td>
 
-                        {/* Total Gasto */}
                         <td className="py-3.5 px-4">
                           <span className="font-bold text-emerald-900 text-sm">
                             {formatarMoeda(totalGastoCalculado)}
                           </span>
                         </td>
 
-                        {/* Status */}
                         <td className="py-3.5 px-4">
                           <span className={`px-2.5 py-1 text-[11px] font-bold rounded-full border whitespace-nowrap ${statusBadgeStyle(statusUpper)}`}>
                             {labelStatus}
                           </span>
                         </td>
 
-                        {/* Ação */}
                         <td className="py-3.5 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setReservaSelecionada(r)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white transition-all shadow-2xs cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5 text-emerald-300" />
-                              <span>Conferir</span>
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setReservaSelecionada(r)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#053d1e] hover:bg-[#043017] text-xs font-bold text-white transition-all shadow-2xs cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-emerald-300" />
+                            <span>Conferir</span>
+                          </button>
                         </td>
                       </tr>
                     );
@@ -1043,21 +932,20 @@ export const PaginaReservasAnteriores: React.FC = () => {
               </table>
             </div>
 
-            {/* Paginação no Padrão do Sistema */}
+            {/* Paginação */}
             <div className="bg-slate-50 border-t border-slate-200 px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
               <span>
-                Exibindo <strong>{Math.min((paginaAtual - 1) * ITENS_POR_PAGINA + 1, reservasFiltradas.length)}</strong> a{' '}
-                <strong>{Math.min(paginaAtual * ITENS_POR_PAGINA, reservasFiltradas.length)}</strong> de{' '}
-                <strong>{reservasFiltradas.length}</strong> reservas (Página <strong>{paginaAtual}</strong> de{' '}
+                Exibindo <strong>{Math.min((paginaAtual - 1) * ITENS_POR_PAGINA + 1, totalRegistros)}</strong> a{' '}
+                <strong>{Math.min(paginaAtual * ITENS_POR_PAGINA, totalRegistros)}</strong> de{' '}
+                <strong>{totalRegistros}</strong> reservas (Página <strong>{paginaAtual}</strong> de{' '}
                 <strong>{totalPaginas}</strong>)
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setPaginaAtual((p) => Math.max(1, p - 1))}
-                  disabled={paginaAtual === 1}
+                  disabled={paginaAtual === 1 || carregandoLista}
                   className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                  title="Página anterior"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1067,9 +955,8 @@ export const PaginaReservasAnteriores: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPaginaAtual((p) => Math.min(totalPaginas, p + 1))}
-                  disabled={paginaAtual === totalPaginas}
+                  disabled={paginaAtual === totalPaginas || carregandoLista}
                   className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                  title="Próxima página"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1079,14 +966,11 @@ export const PaginaReservasAnteriores: React.FC = () => {
         )}
       </div>
 
-      {/* Modal Detalhes & Conferência de Reserva */}
       <ModalDetalhesReserva
         aberto={Boolean(reservaSelecionada)}
         reserva={reservaSelecionada}
         quarto={quartoDaReservaSelecionada}
         hospede={hospedeDaReservaSelecionada}
-        consumos={consumosExtras}
-        pagamentos={pagamentos}
         onFechar={() => setReservaSelecionada(null)}
       />
     </div>

@@ -11,7 +11,6 @@ import {
   quartoService,
   reservaService,
   usuarioService,
-  vendaService,
 } from '../servicos/api';
 import { calcularDisponibilidadeQuartos, StatusDisponibilidadeQuarto, verificarConflitoQuarto } from '../servicos/conflitoReservas';
 import {
@@ -21,6 +20,13 @@ import {
   PaginaNavegacao, Produto, Quarto, Reserva, StatusQuarto, StatusReserva, Usuario, Venda,
 } from '../tipos';
 import { formatarHorarioParaTimeSpan } from '../utilitarios/formatadores';
+import { vendaService } from '../servicos/api';
+
+// Janela operacional para carga inicial em memória (histórico antigo fica na tela paginada)
+const JANELA_CARGA_INICIAL = {
+  diasPassados: 60,
+  diasFuturos: 365,
+};
 
 // Função para obter data local ISO (AAAA-MM-DD) sem bug de fuso horário UTC
 export const obterDataLocalISO = (data: Date | string = new Date()): string => {
@@ -35,6 +41,20 @@ export const obterDataLocalISO = (data: Date | string = new Date()): string => {
   const dia = String(d.getDate()).padStart(2, '0');
 
   return `${ano}-${mes}-${dia}`;
+};
+
+const calcularJanelaOperacional = () => {
+  const hoje = new Date();
+  const inicio = new Date(hoje);
+  inicio.setDate(hoje.getDate() - JANELA_CARGA_INICIAL.diasPassados);
+
+  const fim = new Date(hoje);
+  fim.setDate(hoje.getDate() + JANELA_CARGA_INICIAL.diasFuturos);
+
+  return {
+    dataInicio: obterDataLocalISO(inicio),
+    dataFim: obterDataLocalISO(fim),
+  };
 };
 
 const usuarioPadrao: Usuario = {
@@ -110,7 +130,7 @@ interface ContextoHotelType {
   registrarVenda: (dados: Partial<Venda> & { itens: Venda['itens'] }) => Promise<Venda>;
   salvarConfiguracoes: (novasConfiguracoes: Partial<ConfiguracaoSistema>) => Promise<void>;
   restaurarDadosPadrao: () => void;
-  recarregarDados: () => Promise<void>;
+  recarregarDados: (silencioso?: boolean) => Promise<void>;
 }
 
 const ContextoHotel = createContext<ContextoHotelType | undefined>(undefined);
@@ -165,24 +185,25 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
   const [paginaAtual, setPaginaAtual] = useState<PaginaNavegacao>('login');
   const [abaDashboard, setAbaDashboard] = useState<'VISAO_GERAL' | 'RELATORIO_FAZENDA'>('VISAO_GERAL');
 
-  // 1º USO DO obterDataLocalISO: Garante data do sistema correta sem UTC
   const [dataSistema] = useState<string>(obterDataLocalISO());
 
   const [online, setOnline] = useState<boolean>(typeof window !== 'undefined' ? navigator.onLine : true);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [erro, setErro] = useState<string | null>(null);
 
-  const recarregarDados = async () => {
+  const recarregarDados = async (silencioso = false) => {
+    const modoSilencioso = typeof silencioso === 'boolean' ? silencioso : false;
     try {
-      setCarregando(true);
+      if (!modoSilencioso) setCarregando(true);
       setErro(null);
+
+      const { dataInicio, dataFim } = calcularJanelaOperacional();
 
       const [
         quartosResult,
         reservasResult,
         hospedesResult,
         produtosResult,
-        vendaResult,
         pacotesResult,
         usuariosResult,
         configuracaoResult,
@@ -190,10 +211,9 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
         pagamentosResult,
       ] = await Promise.all([
         quartoService.listar({ apenasAtivos: true }),
-        reservaService.listar({ apenasAtivos: true }),
+        reservaService.listar({ dataInicio, dataFim, apenasAtivos: true }),
         hospedeService.listar({ apenasAtivos: true }),
         produtoService.listar({ apenasAtivos: true }),
-        vendaService.listar(),
         pacoteService.listar({ apenasAtivos: true }),
         usuarioService.listarTodos(true),
         configuracaoService.listar({ apenasAtivos: true }),
@@ -270,13 +290,12 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (error: any) {
       setErro(error?.message || 'Erro inesperado ao carregar dados da API.');
     } finally {
-      setCarregando(false);
+      if (!modoSilencioso) setCarregando(false);
     }
   };
 
   useEffect(() => {
     const inicializar = async () => {
-      await recarregarDados();
       const usuarioSalvo = authService.getUsuarioLogado();
       if (usuarioSalvo && usuarioSalvo.email) {
         try {
@@ -292,6 +311,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
                   ? 'checkin'
                   : 'dashboard';
             setPaginaAtual(paginaPadrao);
+            await recarregarDados();
             return;
           }
         } catch (e) {
@@ -301,6 +321,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       setAutenticado(false);
       setPaginaAtual('login');
+      setCarregando(false);
     };
     inicializar();
   }, []);
@@ -333,6 +354,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
               ? 'checkin'
               : 'dashboard';
         setPaginaAtual(paginaInicial);
+        await recarregarDados();
         return { sucesso: true, usuario };
       }
       return { sucesso: false, erro: resultado.erro || 'E-mail ou senha inválidos.' };
@@ -350,7 +372,6 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const navegarPara = (pagina: PaginaNavegacao) => {
     setPaginaAtual(pagina);
-    recarregarDados();
   };
 
   const trocarUsuario = (usuarioId: number | string) => {
@@ -358,7 +379,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
     if (usuarioEncontrado) {
       setUsuarioAtual(usuarioEncontrado);
       authService.salvarSessaoLocal(usuarioEncontrado);
-      recarregarDados();
+      recarregarDados(true);
     }
   };
 
@@ -433,7 +454,6 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const agora = new Date().toISOString();
-    // 2º USO DO obterDataLocalISO: Garante data de reserva local
     const dataReserva = (novaReserva as any).datareserva || obterDataLocalISO();
     const valorPago = Number(novaReserva.valorpago || 0);
     const valorTotal = Number(novaReserva.valortotal || 0);
@@ -447,7 +467,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
     const reservaParaInserir = {
       codigo: (novaReserva as any).codigo || `RES-${Date.now().toString().slice(-6)}`,
       hospedeid: Number(novaReserva.hospedeid),
-      cadastroid: novaReserva.cadastroid ? Number(novaReserva.cadastroid) : undefined, // <-- FALTAVA ESTA LINHA
+      cadastroid: novaReserva.cadastroid ? Number(novaReserva.cadastroid) : undefined,
       quartoid: Number(eDayUse ? (quartoDayUse ? quartoDayUse.quartoid : 17) : quarto.quartoid),
       adultos: novaReserva.adultos || 1,
       criancas: novaReserva.criancas || 0,
@@ -604,7 +624,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
       await atualizarStatusQuarto(reserva.quartoid, 'DISPONIVEL');
     }
 
-    await recarregarDados();
+    await recarregarDados(true);
 
     return {
       sucesso: true,
@@ -670,7 +690,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-    await recarregarDados();
+    await recarregarDados(true);
 
     return {
       sucesso: true,
@@ -778,7 +798,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
         await atualizarStatusQuarto(idQuarto, 'OCUPADO');
       }
 
-      await recarregarDados();
+      await recarregarDados(true);
 
       return { sucesso: true, mensagem: `Check-in da reserva ${codigo} concluído com sucesso!` };
     } catch (error: any) {
@@ -798,7 +818,6 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
     const idNum = Number(reservaId);
     let reserva = reservas.find((r) => Number(r.reservaid ?? (r as any).reservaId) === idNum);
 
-    // Se a reserva não estiver em memória com todos os dados, busca na API
     if (!reserva || !reserva.quartoid || !reserva.hospedeid) {
       const resBusca = await reservaService.obterPorId(idNum);
       if (resBusca.sucesso && resBusca.dados) {
@@ -854,7 +873,6 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
     const horaChegada = formatarHorarioParaTimeSpan((reserva as any).horarioprevistochegada ?? (reserva as any).horarioPrevistoChegada ?? '09:00');
     const horaSaida = formatarHorarioParaTimeSpan((reserva as any).horarioprevistosaida ?? (reserva as any).horarioPrevistoSaida ?? '15:00');
 
-    // DTO blindado contra erros de validação
     const payloadPutDto: any = {
       reservaId: idNum,
       codigo: codigoReserva,
@@ -902,7 +920,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
       await atualizarStatusQuarto(idQuarto, 'A_LIMPAR');
     }
 
-    await recarregarDados();
+    await recarregarDados(true);
     return { sucesso: true, mensagem: `Check-out de ${reserva.hospedenome || 'Hóspede'} realizado com sucesso!` };
   };
 
