@@ -1,34 +1,26 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
-  X,
-  RefreshCw,
-  Bed,
-  Calendar,
-  User,
-  Users,
-  CheckCircle2,
   AlertTriangle,
-  LoaderCircle,
-  Plus,
-  Minus,
-  Info,
-  CreditCard,
   ArrowLeftRight,
+  CreditCard,
+  LoaderCircle,
+  Minus,
+  Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
-  UserCheck,
+  Users,
+  X,
 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../../contextos/ContextoHotel';
-import { reservaService, hospedeService } from '../../servicos/api';
-import { FnrhService } from '../../servicos/api/FnrhService';
-import { obterClienteSupabase } from '../../lib/supabaseCliente';
-import { Reserva, Quarto, Pacote, Hospede } from '../../tipos';
+import { reservaService } from '../../servicos/api';
 import { verificarSobreposicaoDatas } from '../../servicos/conflitoReservas';
+import { Hospede, Quarto, Reserva } from '../../tipos';
 import {
-  formatarData,
-  formatarMoeda,
   aplicarMascaraMoeda,
   desformatarMoeda,
+  formatarData,
+  formatarMoeda,
 } from '../../utilitarios/formatadores';
 
 interface ModalTrocaQuartoEAdicionalProps {
@@ -71,6 +63,13 @@ const getProp = (obj: any, min: string, camel: string): any => {
   return obj[min] !== undefined ? obj[min] : obj[camel];
 };
 
+const formatarDataLocalIso = (data: Date): string => {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+};
+
 const limparDataPacote = (val: any): string => {
   if (!val) return '';
   const s = String(val).trim();
@@ -110,35 +109,27 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
   const [novoQuartoId, setNovoQuartoId] = useState<string | number>('');
   const [novaDataSaida, setNovaDataSaida] = useState<string>('');
 
-  // Ocupantes originais do quarto
   const [adultosOriginais, setAdultosOriginais] = useState<number>(1);
   const [criancasMeiaOriginais, setCriancasMeiaOriginais] = useState<number>(0);
   const [criancasGratisOriginais, setCriancasGratisOriginais] = useState<number>(0);
 
-  // Transferência de hóspedes de outro quarto (Upgrade de pacote)
   const [habilitarTransferencia, setHabilitarTransferencia] = useState<boolean>(false);
   const [hospedesTransferidos, setHospedesTransferidos] = useState<HospedeTransferidoItem[]>([]);
   const [candidatoSelecionadoId, setCandidatoSelecionadoId] = useState<string>('');
 
-  // Dados carregados diretamente do banco/API
-  const [reservasLive, setReservasLive] = useState<any[]>([]);
-  const [hospedesLive, setHospedesLive] = useState<any[]>([]);
-  const [acompanhantesDb, setAcompanhantesDb] = useState<any[]>([]);
+  const [acompanhantesPeriodo, setAcompanhantesPeriodo] = useState<any[]>([]);
   const [carregandoDadosLive, setCarregandoDadosLive] = useState<boolean>(false);
 
-  // Adição manual de hóspede transferido
   const [mostrarAdicaoManual, setMostrarAdicaoManual] = useState<boolean>(false);
   const [manualNome, setManualNome] = useState<string>('');
   const [manualQuartoOrigem, setManualQuartoOrigem] = useState<string>('');
   const [manualCategoria, setManualCategoria] = useState<'ADULTO' | 'CRIANCA_MEIA' | 'CRIANCA_GRATIS'>('ADULTO');
   const [manualValorAdicional, setManualValorAdicional] = useState<number>(200);
 
-  // Estados de controle
   const [motivoAjuste, setMotivoAjuste] = useState<string>('');
   const [carregando, setCarregando] = useState<boolean>(false);
   const [erro, setErro] = useState<string | null>(null);
 
-  // Calcula quantas crianças são Meia vs Grátis baseado no valorTotal original da reserva ou nos acompanhantes
   const deduzirComposicaoCriancas = useCallback(
     (resObj: any, listaAcomps: any[] = []) => {
       const ad = Math.max(1, Number(getProp(resObj, 'adultos', 'adultos') || 1));
@@ -148,7 +139,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         return { meia: 0, gratis: 0 };
       }
 
-      // 1. Tenta contar pelas datas de nascimento dos acompanhantes se existirem
       if (listaAcomps && listaAcomps.length > 0) {
         let countMeia = 0;
         let countGratis = 0;
@@ -168,7 +158,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         }
       }
 
-      // 2. Dedução matemática exata pelo valorTotal original da reserva (ex: 1375 - (2 * 550) = 275 -> 1 meia e 1 grátis)
       const valorTotalOrig = Number(getProp(resObj, 'valortotal', 'valorTotal') || 0);
       const dEnt = limparDataPacote(getProp(resObj, 'dataentrada', 'dataEntrada'));
       const dSai = limparDataPacote(getProp(resObj, 'datasaida', 'dataSaida'));
@@ -179,13 +168,23 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         else {
           const [aE, mE, diaE] = dEnt.split('-').map(Number);
           const [aS, mS, diaS] = dSai.split('-').map(Number);
-          const diff = Math.round((new Date(aS, mS - 1, diaS).getTime() - new Date(aE, mE - 1, diaE).getTime()) / (1000 * 60 * 60 * 24));
+          const diff = Math.round(
+            (new Date(aS, mS - 1, diaS).getTime() - new Date(aE, mE - 1, diaE).getTime()) / (1000 * 60 * 60 * 24)
+          );
           diasOrig = Math.max(1, diff + 1);
         }
       }
 
-      // Descobre o valor unitário do adulto na reserva original
-      let valorAdultoOrig = diasOrig === 1 ? 200 : diasOrig === 2 ? 550 : diasOrig === 3 ? 750 : diasOrig === 4 ? 950 : 950 + (diasOrig - 4) * 200;
+      let valorAdultoOrig =
+        diasOrig === 1
+          ? 200
+          : diasOrig === 2
+            ? 550
+            : diasOrig === 3
+              ? 750
+              : diasOrig === 4
+                ? 950
+                : 950 + (diasOrig - 4) * 200;
       const pctIdOrig = getProp(resObj, 'pacoteid', 'pacoteId');
       if (pctIdOrig && pacotes.length > 0) {
         const pctFound = pacotes.find((p: any) => Number(getProp(p, 'pacoteid', 'pacoteId')) === Number(pctIdOrig));
@@ -211,7 +210,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
     [pacotes]
   );
 
-  // Inicializar dados quando o modal abre
   useEffect(() => {
     if (aberto && reserva) {
       setNovoQuartoId(reserva.quartoid ?? (reserva as any).quartoId ?? '');
@@ -241,89 +239,60 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
     }
   }, [aberto, reserva, deduzirComposicaoCriancas]);
 
-  // Carregar dados de reservas, acompanhantes e hóspedes via API e Supabase
-  const carregarDadosCompletosLive = useCallback(async () => {
-    setCarregandoDadosLive(true);
-    try {
-      const supabase = obterClienteSupabase();
-      const [resRes, resHosp, resFnrh] = await Promise.all([
-        reservaService.listar({ apenasAtivos: true }),
-        hospedeService.listar({ apenasAtivos: true }),
-        FnrhService.listarCadastrosFnrh().catch(() => ({ sucesso: false, dados: [] })),
-      ]);
+  const dataEntradaIso = useMemo(() => {
+    const raw = reserva?.dataentrada || (reserva as any)?.dataEntrada || '';
+    return raw ? String(raw).slice(0, 10) : '';
+  }, [reserva]);
 
-      if (resRes.dados) setReservasLive(resRes.dados);
-      if (resHosp.dados) setHospedesLive(resHosp.dados);
+  const dataSaidaIso = useMemo(() => {
+    const raw = novaDataSaida || reserva?.datasaida || (reserva as any)?.dataSaida || '';
+    return raw ? String(raw).slice(0, 10) : '';
+  }, [novaDataSaida, reserva]);
 
-      const mapAcomp = new Map<string, any>();
+  // Carrega APENAS os acompanhantes das reservas no período via API .NET (sem Supabase e sem duplicar reservas/hóspedes)
+  useEffect(() => {
+    if (!aberto || !reserva || !dataEntradaIso || !dataSaidaIso) return;
 
-      // 1. Extrai acompanhantes vindos das fichas FNRH via API .NET
-      if (resFnrh && resFnrh.dados && Array.isArray(resFnrh.dados)) {
-        resFnrh.dados.forEach((cad: any) => {
-          const cId = getProp(cad, 'cadastroid', 'cadastroId');
-          const rId = getProp(cad, 'reservaid', 'reservaId');
-          const lista = getProp(cad, 'acompanhantes', 'acompanhantes') || [];
-          lista.forEach((a: any) => {
-            const chave = `${(a.nomecompleto || '').trim().toLowerCase()}_${rId || cId}`;
-            mapAcomp.set(chave, { ...a, reservaid: rId, cadastroid: cId });
-          });
-        });
-      }
+    let ativo = true;
+    const carregarAcompanhantesPeriodo = async () => {
+      setCarregandoDadosLive(true);
+      try {
+        const resAcomp = await reservaService.listarAcompanhantesPorPeriodo(dataEntradaIso, dataSaidaIso);
+        if (!ativo) return;
 
-      // 2. Complementa com Supabase caso configurado
-      if (supabase) {
-        const [resAcomp, resFnrhAcomp] = await Promise.all([
-          supabase.from('acompanhante').select('*'),
-          supabase.from('cadastro_fnrh_acompanhante').select('*'),
-        ]);
-        ((resAcomp as any).data || []).forEach((item: any) => {
-          const chave = `${(item.nomecompleto || '').trim().toLowerCase()}_${item.reservaid || item.cadastroid}`;
-          if (!mapAcomp.has(chave)) mapAcomp.set(chave, item);
-        });
-        ((resFnrhAcomp as any).data || []).forEach((item: any) => {
-          const chave = `${(item.nomecompleto || '').trim().toLowerCase()}_${item.reservaid || item.cadastroid}`;
-          if (!mapAcomp.has(chave)) mapAcomp.set(chave, item);
-        });
-      }
+        const lista = resAcomp.sucesso && Array.isArray(resAcomp.dados) ? resAcomp.dados : [];
+        setAcompanhantesPeriodo(lista);
 
-      const listaConsolidada = Array.from(mapAcomp.values());
-      setAcompanhantesDb(listaConsolidada);
-
-      // Revalida a composição exata das crianças da reserva atual caso novos acompanhantes tenham sido carregados
-      if (reserva) {
         const resId = Number(getProp(reserva, 'reservaid', 'reservaId'));
         const cadId = Number(getProp(reserva, 'cadastroid', 'cadastroId') || 0);
-        const acompsDaReserva = listaConsolidada.filter(
-          (a) =>
-            (a.reservaid && Number(a.reservaid) === resId) ||
-            (cadId > 0 && a.cadastroid && Number(a.cadastroid) === cadId)
+        const acompsDaReserva = lista.filter(
+          (a: any) =>
+            Number(getProp(a, 'reservaid', 'reservaId')) === resId ||
+            (cadId > 0 && Number(getProp(a, 'cadastroid', 'cadastroId')) === cadId)
         );
         if (acompsDaReserva.length > 0) {
           const { meia, gratis } = deduzirComposicaoCriancas(reserva, acompsDaReserva);
           setCriancasMeiaOriginais(meia);
           setCriancasGratisOriginais(gratis);
         }
+      } catch (e) {
+        console.warn('[ModalTrocaQuartoEAdicional] Aviso ao carregar acompanhantes do período:', e);
+      } finally {
+        if (ativo) setCarregandoDadosLive(false);
       }
-    } catch (e) {
-      console.warn('[ModalTrocaQuartoEAdicional] Erro ao carregar dados live:', e);
-    } finally {
-      setCarregandoDadosLive(false);
-    }
-  }, [reserva, deduzirComposicaoCriancas]);
+    };
 
-  useEffect(() => {
-    if (aberto) {
-      carregarDadosCompletosLive();
-    }
-  }, [aberto, carregarDadosCompletosLive]);
+    carregarAcompanhantesPeriodo();
+    return () => {
+      ativo = false;
+    };
+  }, [aberto, reserva, dataEntradaIso, dataSaidaIso, deduzirComposicaoCriancas]);
 
-  // Quartos físicos avaliados por disponibilidade e colisão de datas no período da estadia
   const quartosDisponibilidade = useMemo(() => {
     if (!reserva) return [];
 
     const dataEntrada = String(reserva.dataentrada || (reserva as any).dataEntrada || '').slice(0, 10);
     const dataSaida = String(novaDataSaida || reserva.datasaida || (reserva as any).dataSaida || '').slice(0, 10);
-    const listaReservas = reservasLive && reservasLive.length > 0 ? reservasLive : reservas;
 
     return quartos
       .filter((q) => {
@@ -336,15 +305,15 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
       .map((q) => {
         const emManutencao = String(q.status || '').toUpperCase() === 'MANUTENCAO';
 
-        const reservaConflitante = listaReservas.find((r) => {
-          if (Number(r.quartoid) !== Number(q.quartoid)) return false;
-          if (String(r.reservaid) === String(reserva.reservaid)) return false;
+        const reservaConflitante = (reservas || []).find((r: any) => {
+          if (Number(getProp(r, 'quartoid', 'quartoId')) !== Number(q.quartoid)) return false;
+          if (String(getProp(r, 'reservaid', 'reservaId')) === String(reserva.reservaid)) return false;
 
-          const st = String(r.statusreserva || r.status || '').toUpperCase();
+          const st = String(getProp(r, 'statusreserva', 'statusReserva') || r.status || '').toUpperCase();
           if (st === 'CANCELADA' || st === 'CREDITO' || !st) return false;
 
-          const rEntrada = String(r.dataentrada || r.dataEntrada || '').slice(0, 10);
-          const rSaida = String(r.datasaida || r.dataSaida || '').slice(0, 10);
+          const rEntrada = String(getProp(r, 'dataentrada', 'dataEntrada') || '').slice(0, 10);
+          const rSaida = String(getProp(r, 'datasaida', 'dataSaida') || '').slice(0, 10);
           if (!rEntrada || !rSaida) return false;
 
           return verificarSobreposicaoDatas(dataEntrada, dataSaida, rEntrada, rSaida);
@@ -367,7 +336,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
           reservaConflitante,
         };
       });
-  }, [quartos, reserva, novaDataSaida, reservasLive, reservas]);
+  }, [quartos, reserva, novaDataSaida, reservas]);
 
   const quartoAtualObj = useMemo(() => {
     if (!reserva) return undefined;
@@ -378,16 +347,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
     if (!novoQuartoId) return quartoAtualObj;
     return quartos.find((q) => Number(q.quartoid) === Number(novoQuartoId));
   }, [quartos, novoQuartoId, quartoAtualObj]);
-
-  const dataEntradaIso = useMemo(() => {
-    const raw = reserva?.dataentrada || (reserva as any)?.dataEntrada || '';
-    return raw ? String(raw).slice(0, 10) : '';
-  }, [reserva]);
-
-  const dataSaidaIso = useMemo(() => {
-    const raw = novaDataSaida || reserva?.datasaida || (reserva as any)?.dataSaida || '';
-    return raw ? String(raw).slice(0, 10) : '';
-  }, [novaDataSaida, reserva]);
 
   const qtdDias = useMemo(() => {
     if (!dataEntradaIso || !dataSaidaIso) return 1;
@@ -427,39 +386,42 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
     let pacoteDb: any = null;
 
     if (dataEntradaIso && dataSaidaIso) {
-      pacoteDb = pacotesAtivos.find((p: any) => {
-        const dtIni = limparDataPacote(getProp(p, 'datainicio', 'dataInicio'));
-        const dtFim = limparDataPacote(getProp(p, 'datafim', 'dataFim'));
-        const pDias = Number(getProp(p, 'quantidadedias', 'quantidadeDias') || 0);
+      pacoteDb =
+        pacotesAtivos.find((p: any) => {
+          const dtIni = limparDataPacote(getProp(p, 'datainicio', 'dataInicio'));
+          const dtFim = limparDataPacote(getProp(p, 'datafim', 'dataFim'));
+          const pDias = Number(getProp(p, 'quantidadedias', 'quantidadeDias') || 0);
 
-        if (dtIni && dtFim) {
-          const bateDataExata = dataEntradaIso === dtIni && dataSaidaIso === dtFim;
-          const estaNoPeriodo = dataEntradaIso >= dtIni && dataSaidaIso <= dtFim;
-          const bateDias = pDias === 0 || pDias === qtdDias;
-          return (bateDataExata || estaNoPeriodo) && bateDias;
-        }
-        return false;
-      }) || null;
+          if (dtIni && dtFim) {
+            const bateDataExata = dataEntradaIso === dtIni && dataSaidaIso === dtFim;
+            const estaNoPeriodo = dataEntradaIso >= dtIni && dataSaidaIso <= dtFim;
+            const bateDias = pDias === 0 || pDias === qtdDias;
+            return (bateDataExata || estaNoPeriodo) && bateDias;
+          }
+          return false;
+        }) || null;
     }
 
     if (!pacoteDb) {
-      pacoteDb = pacotesAtivos.find((p: any) => {
-        const tipo = String(getProp(p, 'tipopacote', 'tipoPacote') || '').toUpperCase().trim();
-        const dtIni = limparDataPacote(getProp(p, 'datainicio', 'dataInicio'));
-        const dtFim = limparDataPacote(getProp(p, 'datafim', 'dataFim'));
-        const pDias = Number(getProp(p, 'quantidadedias', 'quantidadeDias') || 0);
-        const nomeLower = String(getProp(p, 'nome', 'nome') || '').toLowerCase();
+      pacoteDb =
+        pacotesAtivos.find((p: any) => {
+          const tipo = String(getProp(p, 'tipopacote', 'tipoPacote') || '').toUpperCase().trim();
+          const dtIni = limparDataPacote(getProp(p, 'datainicio', 'dataInicio'));
+          const dtFim = limparDataPacote(getProp(p, 'datafim', 'dataFim'));
+          const pDias = Number(getProp(p, 'quantidadedias', 'quantidadeDias') || 0);
+          const nomeLower = String(getProp(p, 'nome', 'nome') || '').toLowerCase();
 
-        if (dtIni || dtFim) return false;
-        if (tipo === 'FERIADO' && pDias !== 4) return false;
+          if (dtIni || dtFim) return false;
+          if (tipo === 'FERIADO' && pDias !== 4) return false;
 
-        if (qtdDias === 1 && (tipo === 'DAY_USE' || pDias === 1 || nomeLower.includes('day use'))) return true;
-        if (qtdDias === 2 && (pDias === 2 || (nomeLower.includes('final de semana') && !nomeLower.includes('estendido')))) return true;
-        if (qtdDias === 3 && (pDias === 3 || nomeLower.includes('estendido'))) return true;
-        if (qtdDias === 4 && (pDias === 4 || nomeLower.includes('feriado prolongado'))) return true;
-        if (pDias === qtdDias) return true;
-        return false;
-      }) || null;
+          if (qtdDias === 1 && (tipo === 'DAY_USE' || pDias === 1 || nomeLower.includes('day use'))) return true;
+          if (qtdDias === 2 && (pDias === 2 || (nomeLower.includes('final de semana') && !nomeLower.includes('estendido'))))
+            return true;
+          if (qtdDias === 3 && (pDias === 3 || nomeLower.includes('estendido'))) return true;
+          if (qtdDias === 4 && (pDias === 4 || nomeLower.includes('feriado prolongado'))) return true;
+          if (pDias === qtdDias) return true;
+          return false;
+        }) || null;
     }
 
     const pId = getProp(pacoteDb, 'pacoteid', 'pacoteId');
@@ -476,15 +438,9 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
   const candidatosTransferencia = useMemo(() => {
     if (!reserva) return [];
 
-    const mapaRes = new Map<number, any>();
-    reservas.forEach((r) => mapaRes.set(Number(r.reservaid), r));
-    reservasLive.forEach((r) => mapaRes.set(Number(r.reservaid), { ...mapaRes.get(Number(r.reservaid)), ...r }));
-
-    const todasReservas = Array.from(mapaRes.values());
-
-    const elegiveis = todasReservas.filter((r) => {
-      if (String(r.reservaid) === String(reserva.reservaid)) return false;
-      const st = String(r.statusreserva || r.status || '').toUpperCase();
+    const elegiveis = (reservas || []).filter((r: any) => {
+      if (String(getProp(r, 'reservaid', 'reservaId')) === String(reserva.reservaid)) return false;
+      const st = String(getProp(r, 'statusreserva', 'statusReserva') || r.status || '').toUpperCase();
       return st === 'HOSPEDADO' || st === 'RESERVADO' || st === 'CONCLUIDA';
     });
 
@@ -493,14 +449,26 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
 
     const hospedeMap = new Map<number, Hospede>();
     hospedes.forEach((h) => hospedeMap.set(Number(h.hospedeid), h));
-    hospedesLive.forEach((h) => hospedeMap.set(Number(h.hospedeid), { ...hospedeMap.get(Number(h.hospedeid)), ...h }));
+
+    const acompsPorReserva = new Map<number, any[]>();
+    for (const a of acompanhantesPeriodo) {
+      const rId = Number(getProp(a, 'reservaid', 'reservaId') || 0);
+      if (!rId) continue;
+      const lista = acompsPorReserva.get(rId);
+      if (lista) lista.push(a);
+      else acompsPorReserva.set(rId, [a]);
+    }
 
     const candidatos: HospedeCandidato[] = [];
     const nomesVistos = new Set<string>();
 
-    elegiveis.forEach((r) => {
-      const quarto = quartoMap.get(Number(r.quartoid));
-      const hospede = hospedeMap.get(Number(r.hospedeid));
+    elegiveis.forEach((r: any) => {
+      const rId = Number(getProp(r, 'reservaid', 'reservaId'));
+      const qId = Number(getProp(r, 'quartoid', 'quartoId'));
+      const hId = Number(getProp(r, 'hospedeid', 'hospedeId'));
+
+      const quarto = quartoMap.get(qId);
+      const hospede = hospedeMap.get(hId);
 
       const quartoNum =
         quarto?.codigoidentificador ||
@@ -516,7 +484,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
       if (!nomesVistos.has(chaveTitular)) {
         nomesVistos.add(chaveTitular);
         candidatos.push({
-          id: `titular-${r.reservaid}`,
+          id: `titular-${rId}`,
           nome: nomeTitular,
           cpf: hospede?.cpf || '',
           datanascimento: hospede?.datanascimento,
@@ -524,48 +492,45 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
           categoria: catTitular,
           tipo: 'TITULAR',
           quartoNumero: quartoNum,
-          quartoId: Number(r.quartoid),
-          reservaId: r.reservaid,
+          quartoId: qId,
+          reservaId: rId,
           labelFormatado: `${nomeTitular} (Titular • Quarto ${quartoNum})`,
         });
       }
 
-      const acompsDestaReserva = acompanhantesDb.filter(
-        (a) =>
-          (a.reservaid && Number(a.reservaid) === Number(r.reservaid)) ||
-          (a.cadastroid && r.cadastroid && Number(a.cadastroid) === Number(r.cadastroid))
-      );
+      const acompsDestaReserva = acompsPorReserva.get(rId) || [];
 
-      acompsDestaReserva.forEach((a) => {
-        const nomeAcomp = (a.nomecompleto || '').trim();
+      acompsDestaReserva.forEach((a: any, idx: number) => {
+        const nomeAcomp = (a.nomecompleto || a.nomeCompleto || '').trim();
         if (!nomeAcomp) return;
 
         const chaveAcomp = `${nomeAcomp.toLowerCase()}_${quartoNum}`;
         if (nomesVistos.has(chaveAcomp)) return;
         nomesVistos.add(chaveAcomp);
 
-        const idadeAcomp = calcularIdade(a.datanascimento);
+        const dtNasc = getProp(a, 'datanascimento', 'dataNascimento');
+        const idadeAcomp = calcularIdade(dtNasc);
         const catAcomp = classificarFaixaEtaria(idadeAcomp);
         const labelIdade = idadeAcomp !== null ? ` ${idadeAcomp} anos` : '';
 
         candidatos.push({
-          id: `acomp-${a.acompanhanteid || Math.random()}`,
+          id: `acomp-${getProp(a, 'acompanhanteid', 'acompanhanteId') || `${rId}-${idx}`}`,
           nome: nomeAcomp,
           cpf: a.documento || '',
-          datanascimento: a.datanascimento,
+          datanascimento: dtNasc,
           idade: idadeAcomp,
           categoria: catAcomp,
           tipo: 'ACOMPANHANTE',
           quartoNumero: quartoNum,
-          quartoId: Number(r.quartoid),
-          reservaId: r.reservaid,
+          quartoId: qId,
+          reservaId: rId,
           labelFormatado: `${nomeAcomp} (Acompanhante${labelIdade} • Quarto ${quartoNum})`,
         });
       });
     });
 
     return candidatos;
-  }, [reservas, reservasLive, hospedes, hospedesLive, acompanhantesDb, quartos, reserva]);
+  }, [reservas, hospedes, acompanhantesPeriodo, quartos, reserva]);
 
   const gruposCandidatos = useMemo(() => {
     const grupos: Record<string, HospedeCandidato[]> = {};
@@ -692,7 +657,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
     subtotalOriginais,
     totalAdultosOriginais,
     totalMeiaOriginais,
-    totalGratisOriginais,
     totalAdicionalTransferidos,
     novoTotal,
     saldoDevedorRestante,
@@ -704,7 +668,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         subtotalOriginais: 0,
         totalAdultosOriginais: 0,
         totalMeiaOriginais: 0,
-        totalGratisOriginais: 0,
         totalAdicionalTransferidos: 0,
         novoTotal: 0,
         saldoDevedorRestante: 0,
@@ -717,8 +680,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
 
     const calcAdultos = adultosOriginais * valorBase;
     const calcMeia = criancasMeiaOriginais * (valorBase * 0.5);
-    const calcGratis = 0;
-    const calcSubtotalOriginais = calcAdultos + calcMeia + calcGratis;
+    const calcSubtotalOriginais = calcAdultos + calcMeia;
 
     const calcAdicionalTransferidos = habilitarTransferencia
       ? hospedesTransferidos.reduce((acc, h) => acc + Number(h.valorAdicional || 0), 0)
@@ -735,7 +697,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
       subtotalOriginais: calcSubtotalOriginais,
       totalAdultosOriginais: calcAdultos,
       totalMeiaOriginais: calcMeia,
-      totalGratisOriginais: calcGratis,
       totalAdicionalTransferidos: calcAdicionalTransferidos,
       novoTotal: totalCalculado,
       saldoDevedorRestante: saldoRestante,
@@ -747,14 +708,13 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
     infoPacote.valorPessoa,
     adultosOriginais,
     criancasMeiaOriginais,
-    criancasGratisOriginais,
     habilitarTransferencia,
     hospedesTransferidos,
   ]);
 
   const handleConfirmar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reserva) return;
+    if (!reserva || carregando) return;
 
     setCarregando(true);
     setErro(null);
@@ -765,8 +725,9 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
       if (quartoMudou && novoQuartoObj) {
         const quartoAlvo = quartosDisponibilidade.find((q) => Number(q.quartoid) === Number(novoQuartoId));
         if (quartoAlvo && !quartoAlvo.disponivelNoPeriodo) {
-          setErro(`Não é possível alocar o Quarto #${quartoAlvo.codigoidentificador || quartoAlvo.numero}: ${quartoAlvo.motivoBloqueio}.`);
-          setCarregando(false);
+          setErro(
+            `Não é possível alocar o Quarto #${quartoAlvo.codigoidentificador || quartoAlvo.numero}: ${quartoAlvo.motivoBloqueio}.`
+          );
           return;
         }
       }
@@ -799,9 +760,8 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         );
       }
       detalhesAjuste.push(
-        `Ocupantes originais: ${adultosOriginais} adulto(s), ${criancasMeiaOriginais} meia${criancasGratisOriginais > 0 ? `, ${criancasGratisOriginais} grátis` : ''} (Subtotal: ${formatarMoeda(
-          subtotalOriginais
-        )})`
+        `Ocupantes originais: ${adultosOriginais} adulto(s), ${criancasMeiaOriginais} meia${criancasGratisOriginais > 0 ? `, ${criancasGratisOriginais} grátis` : ''
+        } (Subtotal: ${formatarMoeda(subtotalOriginais)})`
       );
 
       if (habilitarTransferencia && hospedesTransferidos.length > 0) {
@@ -822,16 +782,19 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
 
       const resId = Number(getProp(reserva, 'reservaid', 'reservaId'));
       const codigoReserva = String(getProp(reserva, 'codigo', 'codigo') || '');
-      const quartoDestinoId = quartoMudou && novoQuartoObj
-        ? Number(novoQuartoObj.quartoid)
-        : Number(getProp(reserva, 'quartoid', 'quartoId'));
+      const quartoDestinoId =
+        quartoMudou && novoQuartoObj
+          ? Number(novoQuartoObj.quartoid)
+          : Number(getProp(reserva, 'quartoid', 'quartoId'));
       const hospedeFinalId = Number(getProp(reserva, 'hospedeid', 'hospedeId'));
       const cadastroFinalId = getProp(reserva, 'cadastroid', 'cadastroId')
         ? Number(getProp(reserva, 'cadastroid', 'cadastroId'))
         : null;
       const pacoteFinalId = infoPacote.pacoteId
         ? Number(infoPacote.pacoteId)
-        : (getProp(reserva, 'pacoteid', 'pacoteId') ? Number(getProp(reserva, 'pacoteid', 'pacoteId')) : null);
+        : getProp(reserva, 'pacoteid', 'pacoteId')
+          ? Number(getProp(reserva, 'pacoteid', 'pacoteId'))
+          : null;
 
       const dataEntradaRaw = String(getProp(reserva, 'dataentrada', 'dataEntrada') || '').slice(0, 10);
       const dataSaidaRaw = String(novaDataSaida || getProp(reserva, 'datasaida', 'dataSaida') || '').slice(0, 10);
@@ -839,7 +802,8 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
 
       const statusReservaFinal = getProp(reserva, 'statusreserva', 'statusReserva') || 'RESERVADO';
       const tipoAtendimentoFinal = getProp(reserva, 'tipoatendimento', 'tipoAtendimento') || 'HOSPEDAGEM';
-      const valorDiariaCalculado = qtdDias > 0 ? Number((novoTotal / qtdDias).toFixed(2)) : Number(getProp(reserva, 'valordiaria', 'valorDiaria') || 0);
+      const valorDiariaCalculado =
+        qtdDias > 0 ? Number((novoTotal / qtdDias).toFixed(2)) : Number(getProp(reserva, 'valordiaria', 'valorDiaria') || 0);
 
       const formatarHorarioTimeSpan = (h?: string | null): string | null => {
         if (!h) return null;
@@ -861,7 +825,11 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         pacoteid: pacoteFinalId,
         dataEntrada: dataEntradaRaw ? `${dataEntradaRaw}T12:00:00Z` : '',
         dataentrada: dataEntradaRaw,
-        dataReserva: dataReservaRaw ? `${dataReservaRaw}T12:00:00Z` : (dataEntradaRaw ? `${dataEntradaRaw}T12:00:00Z` : ''),
+        dataReserva: dataReservaRaw
+          ? `${dataReservaRaw}T12:00:00Z`
+          : dataEntradaRaw
+            ? `${dataEntradaRaw}T12:00:00Z`
+            : '',
         datareserva: dataReservaRaw,
         statusReserva: statusReservaFinal,
         statusreserva: statusReservaFinal,
@@ -874,7 +842,9 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         formaPagamento: getProp(reserva, 'formapagamento', 'formaPagamento') || 'PIX',
         formapagamento: getProp(reserva, 'formapagamento', 'formaPagamento') || 'PIX',
         observacoesCheckout: (getProp(reserva, 'observacoes_checkout', 'observacoesCheckout') || '').slice(0, 1000),
-        horarioPrevistoChegada: formatarHorarioTimeSpan(getProp(reserva, 'horarioprevistochegada', 'horarioPrevistoChegada')),
+        horarioPrevistoChegada: formatarHorarioTimeSpan(
+          getProp(reserva, 'horarioprevistochegada', 'horarioPrevistoChegada')
+        ),
         horarioPrevistoSaida: formatarHorarioTimeSpan(getProp(reserva, 'horarioprevistosaida', 'horarioPrevistoSaida')),
         checkinRealizadoEm: getProp(reserva, 'checkinrealizadoem', 'checkinRealizadoEm') || null,
         checkinUsuarioId: getProp(reserva, 'checkinusuarioid', 'checkinUsuarioId') || null,
@@ -893,14 +863,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         naturezaoperacao: 'UPDATE',
       };
 
-      if (infoPacote.pacoteId) {
-        payloadBanco.pacoteid = infoPacote.pacoteId;
-      }
-
-      if (quartoMudou && novoQuartoObj) {
-        payloadBanco.quartoid = novoQuartoObj.quartoid;
-      }
-
       const resUpdate = await reservaService.atualizar(reserva.reservaid, payloadBanco);
       if (!resUpdate.sucesso) {
         throw new Error(resUpdate.erro || 'Falha ao gravar na API.');
@@ -908,7 +870,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
 
       if (quartoMudou && novoQuartoObj) {
         const estaHospedado = reserva.statusreserva === 'HOSPEDADO';
-        const hojeStr = new Date().toISOString().slice(0, 10);
+        const hojeStr = formatarDataLocalIso(new Date());
         const ehEstadiaAtual = estaHospedado || (reserva.dataentrada <= hojeStr && reserva.datasaida >= hojeStr);
 
         if (ehEstadiaAtual) {
@@ -921,7 +883,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
         }
       }
 
-      await recarregarDados();
+      await recarregarDados(true);
 
       if (onSucesso) {
         onSucesso(`Reserva ${reserva.codigo} atualizada com sucesso! Novo total: ${formatarMoeda(novoTotal)}.`);
@@ -939,7 +901,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
       <div className="relative w-full max-w-2xl rounded-2xl bg-white shadow-2xl border border-[#c1c9bf] overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-200">
-        
         {/* Cabeçalho */}
         <div className="bg-[#053d1e] px-6 py-4 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -947,11 +908,10 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
               <RefreshCw className="w-5 h-5 text-emerald-300" />
             </div>
             <div>
-              <h2 className="text-base font-bold font-['Manrope']">
-                Remanejamento & Alteração de Estadia
-              </h2>
+              <h2 className="text-base font-bold font-['Manrope']">Remanejamento & Alteração de Estadia</h2>
               <p className="text-xs text-white/80">
-                {reserva.hospedenome || 'Hóspede'} • Quarto Atual #{reserva.quartonumero || quartoAtualObj?.numero || 'N/A'} • Reserva #{reserva.codigo}
+                {reserva.hospedenome || 'Hóspede'} • Quarto Atual #{reserva.quartonumero || quartoAtualObj?.numero || 'N/A'} •
+                Reserva #{reserva.codigo}
               </p>
             </div>
           </div>
@@ -976,16 +936,16 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
           {/* Grid de Quarto e Período */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
-                Quarto Alocado
-              </label>
+              <label className="block text-xs font-bold text-slate-700">Quarto Alocado</label>
               <select
                 value={novoQuartoId}
                 onChange={(e) => setNovoQuartoId(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-[#c1c9bf] bg-white text-xs font-semibold text-slate-800 outline-none focus:border-[#053d1e] focus:ring-1 focus:ring-[#053d1e]"
               >
                 <option value={reserva.quartoid}>
-                  Manter quarto atual (#{quartoAtualObj?.codigoidentificador || quartoAtualObj?.numero || reserva.quartonumero} - {quartoAtualObj?.categoria || reserva.quartocategoria})
+                  Manter quarto atual (#
+                  {quartoAtualObj?.codigoidentificador || quartoAtualObj?.numero || reserva.quartonumero} -{' '}
+                  {quartoAtualObj?.categoria || reserva.quartocategoria})
                 </option>
                 {quartosDisponibilidade
                   .filter((q) => Number(q.quartoid) !== Number(reserva.quartoid))
@@ -996,7 +956,8 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                       disabled={!q.disponivelNoPeriodo}
                       className={!q.disponivelNoPeriodo ? 'text-slate-400 bg-slate-50' : 'text-slate-900'}
                     >
-                      Quarto #{q.codigoidentificador || q.numero} — {q.categoria} (Bloco {q.bloco}) — {q.disponivelNoPeriodo ? 'Disponível no período' : `[Bloqueado: ${q.motivoBloqueio}]`}
+                      Quarto #{q.codigoidentificador || q.numero} — {q.categoria} (Bloco {q.bloco}) —{' '}
+                      {q.disponivelNoPeriodo ? 'Disponível no período' : `[Bloqueado: ${q.motivoBloqueio}]`}
                     </option>
                   ))}
               </select>
@@ -1008,9 +969,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
-                Nova Data de Saída (Check-out)
-              </label>
+              <label className="block text-xs font-bold text-slate-700">Nova Data de Saída (Check-out)</label>
               <div className="relative">
                 <input
                   type="date"
@@ -1022,7 +981,9 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                 />
               </div>
               <div className="flex items-center justify-between text-[11px] text-slate-500">
-                <span>Entrada: <strong>{formatarData(dataEntradaIso)}</strong></span>
+                <span>
+                  Entrada: <strong>{formatarData(dataEntradaIso)}</strong>
+                </span>
                 <span className="font-bold text-[#053d1e] bg-emerald-50 px-2 py-0.5 rounded-md">
                   {qtdDias} {qtdDias === 1 ? 'dia' : 'dias'} ({infoPacote.nome})
                 </span>
@@ -1036,9 +997,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#053d1e]" />
                 <div>
-                  <span className="text-xs font-bold text-slate-800 block">
-                    Ocupantes Originais da Acomodação
-                  </span>
+                  <span className="text-xs font-bold text-slate-800 block">Ocupantes Originais da Acomodação</span>
                   <span className="text-[10px] text-slate-500">
                     Tarifa completa do novo pacote ({infoPacote.nome} • {formatarMoeda(infoPacote.valorPessoa)}/pessoa)
                   </span>
@@ -1050,7 +1009,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-              {/* Adultos Originais */}
               <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-800">Adultos</span>
@@ -1068,9 +1026,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                     >
                       <Minus className="w-3.5 h-3.5 text-slate-700" />
                     </button>
-                    <span className="w-8 text-center text-xs font-bold text-slate-800">
-                      {adultosOriginais}
-                    </span>
+                    <span className="w-8 text-center text-xs font-bold text-slate-800">{adultosOriginais}</span>
                     <button
                       type="button"
                       onClick={() => setAdultosOriginais((prev) => prev + 1)}
@@ -1086,7 +1042,6 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                 <span className="text-[10px] text-slate-400 block">A partir de 12 anos</span>
               </div>
 
-              {/* Crianças Meia Originais */}
               <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-800">Crianças Meia</span>
@@ -1104,9 +1059,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                     >
                       <Minus className="w-3.5 h-3.5 text-slate-700" />
                     </button>
-                    <span className="w-8 text-center text-xs font-bold text-slate-800">
-                      {criancasMeiaOriginais}
-                    </span>
+                    <span className="w-8 text-center text-xs font-bold text-slate-800">{criancasMeiaOriginais}</span>
                     <button
                       type="button"
                       onClick={() => setCriancasMeiaOriginais((prev) => prev + 1)}
@@ -1115,14 +1068,11 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                       <Plus className="w-3.5 h-3.5 text-slate-700" />
                     </button>
                   </div>
-                  <span className="text-[11px] font-bold text-slate-700">
-                    {formatarMoeda(totalMeiaOriginais)}
-                  </span>
+                  <span className="text-[11px] font-bold text-slate-700">{formatarMoeda(totalMeiaOriginais)}</span>
                 </div>
                 <span className="text-[10px] text-slate-400 block">6 a 11 anos</span>
               </div>
 
-              {/* Crianças Grátis Originais */}
               <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-800">Crianças Grátis</span>
@@ -1151,16 +1101,14 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                       <Plus className="w-3.5 h-3.5 text-slate-700" />
                     </button>
                   </div>
-                  <span className="text-[11px] font-bold text-emerald-700">
-                    R$ 0,00
-                  </span>
+                  <span className="text-[11px] font-bold text-emerald-700">R$ 0,00</span>
                 </div>
                 <span className="text-[10px] text-slate-400 block">0 a 5 anos</span>
               </div>
             </div>
           </div>
 
-          {/* SEÇÃO: Hóspedes Transferidos de Outro Quarto (Upgrade de Pacote) */}
+          {/* SEÇÃO: Hóspedes Transferidos de Outro Quarto */}
           <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3.5">
             <div className="flex items-center justify-between">
               <label className="flex items-center gap-2 cursor-pointer">
@@ -1192,7 +1140,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                     </label>
                     {carregandoDadosLive && (
                       <span className="text-[10px] text-blue-600 flex items-center gap-1">
-                        <LoaderCircle className="w-3 h-3 animate-spin" /> Carregando hóspedes e acompanhantes...
+                        <LoaderCircle className="w-3 h-3 animate-spin" /> Carregando acompanhantes...
                       </span>
                     )}
                   </div>
@@ -1231,7 +1179,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                     </button>
                   </div>
                   <span className="text-[10px] text-slate-500 block">
-                    Lista inclui titulares e acompanhantes de quartos ativos e check-outs realizados hoje.
+                    Lista inclui titulares e acompanhantes de quartos ativos e check-outs realizados.
                   </span>
                 </div>
 
@@ -1252,7 +1200,9 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Quarto de Origem (opcional)</label>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                          Quarto de Origem (opcional)
+                        </label>
                         <input
                           type="text"
                           placeholder="Ex: D6"
@@ -1338,38 +1288,43 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                         >
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-slate-800">
-                                {item.nome}
-                              </span>
+                              <span className="text-xs font-bold text-slate-800">{item.nome}</span>
                               <span className="text-[10px] text-slate-500 font-semibold bg-slate-100 px-2 py-0.5 rounded-md">
                                 Quarto #{item.quartoNumero}
                               </span>
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  item.categoria === 'ADULTO'
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${item.categoria === 'ADULTO'
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : item.categoria === 'CRIANCA_MEIA'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-slate-100 text-slate-700'
-                                }`}
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
                               >
                                 {item.categoria === 'ADULTO'
                                   ? 'Adulto (≥ 12 anos)'
                                   : item.categoria === 'CRIANCA_MEIA'
-                                  ? `Meia (${item.idade ?? 11} anos)`
-                                  : 'Grátis (0 a 5 anos)'}
+                                    ? `Meia (${item.idade ?? 11} anos)`
+                                    : 'Grátis (0 a 5 anos)'}
                               </span>
                             </div>
 
                             <div className="text-[11px] text-blue-900/80 flex items-center gap-2">
                               <span>
-                                Upgrade: {formatarMoeda(item.categoria === 'CRIANCA_MEIA' ? infoPacote.valorPessoa * 0.5 : item.categoria === 'CRIANCA_GRATIS' ? 0 : infoPacote.valorPessoa)} (Novo) - {formatarMoeda(item.valorPagoAnterior)} (Pago)
+                                Upgrade:{' '}
+                                {formatarMoeda(
+                                  item.categoria === 'CRIANCA_MEIA'
+                                    ? infoPacote.valorPessoa * 0.5
+                                    : item.categoria === 'CRIANCA_GRATIS'
+                                      ? 0
+                                      : infoPacote.valorPessoa
+                                )}{' '}
+                                (Novo) - {formatarMoeda(item.valorPagoAnterior)} (Pago)
                               </span>
                               {item.editadoManualmente && (
                                 <button
                                   type="button"
                                   onClick={() => handleRestaurarCalculoAutomatico(item.id)}
-                                  className="text-[10px] text-blue-700 hover:underline font-bold flex items-center gap-0.5"
+                                  className="text-[10px] text-blue-700 hover:underline font-bold flex items-center gap-0.5 cursor-pointer"
                                 >
                                   <RotateCcw className="w-2.5 h-2.5" /> Auto
                                 </button>
@@ -1462,20 +1417,20 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
 
               <div className="bg-white border-2 border-[#053d1e] rounded-xl p-3 shadow-2xs">
                 <span className="text-[11px] text-[#053d1e] font-bold block">Novo Total</span>
-                <span className="text-xs sm:text-sm font-extrabold text-[#053d1e]">
-                  {formatarMoeda(novoTotal)}
-                </span>
+                <span className="text-xs sm:text-sm font-extrabold text-[#053d1e]">{formatarMoeda(novoTotal)}</span>
               </div>
 
-              <div className={`rounded-xl p-3 border ${
-                saldoDevedorRestante > 0 ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-300'
-              }`}>
+              <div
+                className={`rounded-xl p-3 border ${saldoDevedorRestante > 0 ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-300'
+                  }`}
+              >
                 <span className="text-[11px] font-bold block text-slate-700">
                   {saldoDevedorRestante > 0 ? 'Diferença Check-out' : 'Saldo Restante'}
                 </span>
-                <span className={`text-xs sm:text-sm font-extrabold ${
-                  saldoDevedorRestante > 0 ? 'text-amber-900' : 'text-emerald-700'
-                }`}>
+                <span
+                  className={`text-xs sm:text-sm font-extrabold ${saldoDevedorRestante > 0 ? 'text-amber-900' : 'text-emerald-700'
+                    }`}
+                >
                   {formatarMoeda(Math.max(0, saldoDevedorRestante))}
                 </span>
               </div>
@@ -1488,7 +1443,9 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                   {diferencaTotal > 0 ? `+${formatarMoeda(diferencaTotal)}` : formatarMoeda(diferencaTotal)}
                   {habilitarTransferencia && hospedesTransferidos.length > 0 && (
                     <span className="font-normal text-slate-500 ml-1.5">
-                      ({variacaoTitular >= 0 ? `+${formatarMoeda(variacaoTitular)}` : formatarMoeda(variacaoTitular)} do pacote {reserva.hospedenome?.split(' ')[0] || 'titular'} + {formatarMoeda(totalAdicionalTransferidos)} transferido)
+                      ({variacaoTitular >= 0 ? `+${formatarMoeda(variacaoTitular)}` : formatarMoeda(variacaoTitular)} do
+                      pacote {reserva.hospedenome?.split(' ')[0] || 'titular'} +{' '}
+                      {formatarMoeda(totalAdicionalTransferidos)} transferido)
                     </span>
                   )}
                 </span>

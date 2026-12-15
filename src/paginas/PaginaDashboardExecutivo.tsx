@@ -1,28 +1,27 @@
 import {
-  ArrowUpRight,
-  Download,
-  Receipt,
-  TrendingUp,
   AlertCircle,
+  ArrowUpRight,
+  Bed,
+  Building2,
   Calendar,
-  RefreshCw,
-  Users,
-  Search,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  PieChart,
   CreditCard,
-  Building2,
-  Bed,
-  CheckCircle2,
+  Download,
+  PieChart,
+  Receipt,
+  RefreshCw,
+  Search,
+  TrendingUp,
+  Users,
 } from 'lucide-react';
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { useHotel } from '../contextos/ContextoHotel';
-import { formatarData, formatarMoeda } from '../utilitarios/formatadores';
-import { Hospede } from '../tipos';
-import { hospedeService } from '../servicos/api';
-import { FnrhService } from '../servicos/api/FnrhService';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx-js-style';
+import { useHotel } from '../contextos/ContextoHotel';
+import { reservaService } from '../servicos/api';
+import { Hospede, Pacote, Quarto } from '../tipos';
+import { formatarData, formatarMoeda } from '../utilitarios/formatadores';
 
 type TipoPeriodo = 'HOJE' | 'ESTE_MES' | 'MES_ANTERIOR' | 'ULTIMOS_30_DIAS' | 'PERSONALIZADO';
 
@@ -56,46 +55,52 @@ const calcularIdade = (dataNascStr?: string): number | null => {
   return Math.max(0, idade);
 };
 
+const formatarDataLocalIso = (d: Date): string => {
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+};
+
 export const PaginaDashboardExecutivo: React.FC = () => {
   const { reservas, consumosExtras, pagamentos, quartos, pacotes, hospedes, usuarioAtual, recarregarDados } =
     useHotel();
   const [carregandoAtualizacao, setCarregandoAtualizacao] = useState<boolean>(false);
 
-  // Estados de fichas FNRH (via API .NET) e hóspedes
-  const [cadastrosFnrhApi, setCadastrosFnrhApi] = useState<any[]>([]);
-  const [hospedesLive, setHospedesLive] = useState<Hospede[]>([]);
+  // Acompanhantes carregados sob demanda apenas para o período filtrado (via API .NET)
+  const [acompanhantesPeriodo, setAcompanhantesPeriodo] = useState<any[]>([]);
 
   // Estados de Filtro de Período
   const [tipoPeriodo, setTipoPeriodo] = useState<TipoPeriodo>('ESTE_MES');
 
-  const obterDatasPadraoPeriodo = (tipo: TipoPeriodo) => {
+  const obterDatasPadraoPeriodo = useCallback((tipo: TipoPeriodo) => {
     const hoje = new Date();
     const ano = hoje.getFullYear();
     const mes = hoje.getMonth();
 
     if (tipo === 'HOJE') {
-      const dataStr = hoje.toISOString().split('T')[0];
+      const dataStr = formatarDataLocalIso(hoje);
       return { inicio: dataStr, fim: dataStr };
     }
     if (tipo === 'ESTE_MES') {
-      const primeiroDia = new Date(ano, mes, 1).toISOString().split('T')[0];
-      const ultimoDia = new Date(ano, mes + 1, 0).toISOString().split('T')[0];
+      const primeiroDia = formatarDataLocalIso(new Date(ano, mes, 1));
+      const ultimoDia = formatarDataLocalIso(new Date(ano, mes + 1, 0));
       return { inicio: primeiroDia, fim: ultimoDia };
     }
     if (tipo === 'MES_ANTERIOR') {
-      const primeiroDia = new Date(ano, mes - 1, 1).toISOString().split('T')[0];
-      const ultimoDia = new Date(ano, mes, 0).toISOString().split('T')[0];
+      const primeiroDia = formatarDataLocalIso(new Date(ano, mes - 1, 1));
+      const ultimoDia = formatarDataLocalIso(new Date(ano, mes, 0));
       return { inicio: primeiroDia, fim: ultimoDia };
     }
     if (tipo === 'ULTIMOS_30_DIAS') {
-      const inicio = new Date(hoje.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-      const fim = hoje.toISOString().split('T')[0];
+      const inicio = formatarDataLocalIso(new Date(hoje.getTime() - 30 * 24 * 60 * 60 * 1000));
+      const fim = formatarDataLocalIso(hoje);
       return { inicio, fim };
     }
     return { inicio: '', fim: '' };
-  };
+  }, []);
 
-  const datasPadrao = useMemo(() => obterDatasPadraoPeriodo(tipoPeriodo), [tipoPeriodo]);
+  const datasPadrao = useMemo(() => obterDatasPadraoPeriodo(tipoPeriodo), [tipoPeriodo, obterDatasPadraoPeriodo]);
 
   const [dataInicioInput, setDataInicioInput] = useState<string>(datasPadrao.inicio);
   const [dataFimInput, setDataFimInput] = useState<string>(datasPadrao.fim);
@@ -105,28 +110,27 @@ export const PaginaDashboardExecutivo: React.FC = () => {
   const [detalhesAnaliticosAbertos, setDetalhesAnaliticosAbertos] = useState<boolean>(false);
   const [buscaTabela, setBuscaTabela] = useState<string>('');
 
-  // Carrega fichas FNRH e acompanhantes direto da API .NET
-  const carregarAcompanhantesEIdades = useCallback(async () => {
+  // Busca acompanhantes APENAS do período selecionado
+  const carregarAcompanhantesDoPeriodo = useCallback(async (inicio: string, fim: string) => {
+    if (!inicio || !fim) {
+      setAcompanhantesPeriodo([]);
+      return;
+    }
     try {
-      const [resFnrh, resHosp] = await Promise.all([
-        FnrhService.listarCadastrosFnrh(),
-        hospedeService.listar({ apenasAtivos: true }),
-      ]);
-
-      if (resFnrh.sucesso && Array.isArray(resFnrh.dados)) {
-        setCadastrosFnrhApi(resFnrh.dados);
-      }
-      if (resHosp.dados) {
-        setHospedesLive(resHosp.dados as Hospede[]);
+      const resAcomp = await reservaService.listarAcompanhantesPorPeriodo(inicio, fim);
+      if (resAcomp.sucesso && Array.isArray(resAcomp.dados)) {
+        setAcompanhantesPeriodo(resAcomp.dados);
+      } else {
+        setAcompanhantesPeriodo([]);
       }
     } catch (err) {
-      console.warn('[PaginaDashboardExecutivo] Erro ao carregar fichas FNRH:', err);
+      console.warn('[PaginaDashboardExecutivo] Erro ao carregar acompanhantes do período:', err);
     }
   }, []);
 
   useEffect(() => {
-    carregarAcompanhantesEIdades();
-  }, [carregarAcompanhantesEIdades]);
+    carregarAcompanhantesDoPeriodo(dataInicioFiltro, dataFimFiltro);
+  }, [dataInicioFiltro, dataFimFiltro, carregarAcompanhantesDoPeriodo]);
 
   const handleMudarPeriodo = (novoTipo: TipoPeriodo) => {
     setTipoPeriodo(novoTipo);
@@ -144,18 +148,17 @@ export const PaginaDashboardExecutivo: React.FC = () => {
     setDataFimFiltro(dataFimInput);
   };
 
-  const statusPermitidos = ['RESERVADO', 'HOSPEDADO', 'CONCLUIDA'];
-
   // 1. FILTRAR RESERVAS NO PERÍODO
   const reservasFiltradas = useMemo(() => {
+    const statusPermitidos = new Set(['RESERVADO', 'HOSPEDADO', 'CONCLUIDA']);
+    const inicio = dataInicioFiltro ? new Date(dataInicioFiltro + 'T00:00:00') : null;
+    const fim = dataFimFiltro ? new Date(dataFimFiltro + 'T23:59:59') : null;
+
     return (reservas || []).filter((r: any) => {
-      const status = getVal(r, 'statusreserva', 'statusReserva');
-      if (!statusPermitidos.includes(status)) return false;
+      const status = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase();
+      if (!statusPermitidos.has(status)) return false;
 
-      if (dataInicioFiltro && dataFimFiltro) {
-        const inicio = new Date(dataInicioFiltro + 'T00:00:00');
-        const fim = new Date(dataFimFiltro + 'T23:59:59');
-
+      if (inicio && fim) {
         const dataRef =
           getVal(r, 'dataentrada', 'dataEntrada') ||
           getVal(r, 'datareserva', 'dataReserva') ||
@@ -165,14 +168,13 @@ export const PaginaDashboardExecutivo: React.FC = () => {
 
         const dataLimpa = String(dataRef).split('T')[0].split(' ')[0];
         const dataReserva = new Date(dataLimpa + 'T12:00:00');
-
         return dataReserva >= inicio && dataReserva <= fim;
       }
       return true;
     });
   }, [reservas, dataInicioFiltro, dataFimFiltro]);
 
-  // 2. FILTRAR CONSUMOS E PAGAMENTOS
+  // 2. AGRUPAMENTO O(1) DE CONSUMOS, PAGAMENTOS E ACOMPANHANTES POR RESERVA
   const idsReservasPeriodo = useMemo(() => {
     return new Set(reservasFiltradas.map((r: any) => String(getVal(r, 'reservaid', 'reservaId'))));
   }, [reservasFiltradas]);
@@ -187,21 +189,70 @@ export const PaginaDashboardExecutivo: React.FC = () => {
 
   const pagamentosFiltrados = useMemo(() => {
     return (pagamentos || []).filter((p: any) => {
-      const status = getVal(p, 'status', 'status');
+      const status = String(getVal(p, 'status', 'status') || '').toUpperCase();
       const resId = String(getVal(p, 'reservaid', 'reservaId'));
       const statusValido = status === 'CONFIRMADO' || status === 'PAGO';
       return statusValido && idsReservasPeriodo.has(resId);
     });
   }, [pagamentos, idsReservasPeriodo]);
 
-  // 3. DETALHAMENTO ANALÍTICO POR RESERVA
+  // 3. DETALHAMENTO ANALÍTICO POR RESERVA (SEM DUPLA CONTAGEM DE BAR/LOJINHA)
   const resumoAnaliticoReservas = useMemo(() => {
     const hospedeMap = new Map<number, Hospede>();
     (hospedes || []).forEach((h: any) => hospedeMap.set(Number(getVal(h, 'hospedeid', 'hospedeId')), h));
-    (hospedesLive || []).forEach((h: any) => {
-      const id = Number(getVal(h, 'hospedeid', 'hospedeId'));
-      hospedeMap.set(id, { ...hospedeMap.get(id), ...h });
-    });
+
+    const quartoMap = new Map<string, Quarto>();
+    (quartos || []).forEach((q: any) => quartoMap.set(String(getVal(q, 'quartoid', 'quartoId')), q));
+
+    const pacoteMap = new Map<string, Pacote>();
+    (pacotes || []).forEach((p: any) => pacoteMap.set(String(getVal(p, 'pacoteid', 'pacoteId')), p));
+
+    // Agrupa consumos por reservaid
+    const consumosPorReserva = new Map<string, { lojinha: number; bar: number }>();
+    for (const c of consumosFiltrados as any[]) {
+      const rId = String(getVal(c, 'reservaid', 'reservaId'));
+      const cat = String(getVal(c, 'categoria', 'categoria') || '').toUpperCase();
+      const val = Number(getVal(c, 'valortotal', 'valorTotal') || 0);
+      const atual = consumosPorReserva.get(rId) || { lojinha: 0, bar: 0 };
+      if (cat === 'LOJINHA') atual.lojinha += val;
+      else if (cat === 'BAR') atual.bar += val;
+      consumosPorReserva.set(rId, atual);
+    }
+
+    // Agrupa pagamentos por reservaid
+    const pagamentosPorReserva = new Map<string, { sinal: number; checkout: number }>();
+    for (const p of pagamentosFiltrados as any[]) {
+      const rId = String(getVal(p, 'reservaid', 'reservaId'));
+      const tipo = getVal(p, 'tipolancamento', 'tipoLancamento');
+      const val = Number(getVal(p, 'valor', 'valor') || 0);
+      const atual = pagamentosPorReserva.get(rId) || { sinal: 0, checkout: 0 };
+      if (tipo === 'SALDO_RESERVA' || tipo === 'CONSUMO_EXTRA') {
+        atual.checkout += val;
+      } else if (tipo === 'SINAL_RESERVA' || !tipo) {
+        atual.sinal += val;
+      }
+      pagamentosPorReserva.set(rId, atual);
+    }
+
+    // Agrupa acompanhantes por reservaid e cadastroid
+    const acompsPorReserva = new Map<string, any[]>();
+    const acompsPorCadastro = new Map<string, any[]>();
+    for (const a of acompanhantesPeriodo) {
+      const rId = getVal(a, 'reservaid', 'reservaId');
+      const cId = getVal(a, 'cadastroid', 'cadastroId');
+      if (rId) {
+        const keyR = String(rId);
+        const lista = acompsPorReserva.get(keyR);
+        if (lista) lista.push(a);
+        else acompsPorReserva.set(keyR, [a]);
+      }
+      if (cId) {
+        const keyC = String(cId);
+        const lista = acompsPorCadastro.get(keyC);
+        if (lista) lista.push(a);
+        else acompsPorCadastro.set(keyC, [a]);
+      }
+    }
 
     return reservasFiltradas
       .map((reserva: any) => {
@@ -210,74 +261,32 @@ export const PaginaDashboardExecutivo: React.FC = () => {
         const hospedeId = Number(getVal(reserva, 'hospedeid', 'hospedeId'));
         const pacoteId = String(getVal(reserva, 'pacoteid', 'pacoteId'));
         const cadastroid = getVal(reserva, 'cadastroid', 'cadastroId');
-        const entradaRes = extrairDataIso(getVal(reserva, 'dataentrada', 'dataEntrada'));
 
-        const quarto = quartos?.find((q: any) => String(getVal(q, 'quartoid', 'quartoId')) === quartoId);
+        const quarto = quartoMap.get(quartoId);
+        const totaisConsumo = consumosPorReserva.get(resId) || { lojinha: 0, bar: 0 };
+        const valorLojinha = totaisConsumo.lojinha;
+        const valorBar = totaisConsumo.bar;
 
-        const consumosLojinha = consumosFiltrados.filter((c: any) => {
-          const cResId = String(getVal(c, 'reservaid', 'reservaId'));
-          const cat = String(getVal(c, 'categoria', 'categoria') || '').toUpperCase();
-          return cResId === resId && cat === 'LOJINHA';
-        });
-        const valorLojinha = consumosLojinha.reduce(
-          (acc, c: any) => acc + Number(getVal(c, 'valortotal', 'valorTotal') || 0),
-          0
-        );
-
-        const consumosBar = consumosFiltrados.filter((c: any) => {
-          const cResId = String(getVal(c, 'reservaid', 'reservaId'));
-          const cat = String(getVal(c, 'categoria', 'categoria') || '').toUpperCase();
-          return cResId === resId && cat === 'BAR';
-        });
-        const valorBar = consumosBar.reduce(
-          (acc, c: any) => acc + Number(getVal(c, 'valortotal', 'valorTotal') || 0),
-          0
-        );
-
-        const pagamentosDaReserva = pagamentosFiltrados.filter((p: any) => {
-          return String(getVal(p, 'reservaid', 'reservaId')) === resId;
-        });
-
-        const pagamentosSinal = pagamentosDaReserva.filter((p: any) => {
-          const tipo = getVal(p, 'tipolancamento', 'tipoLancamento');
-          return tipo === 'SINAL_RESERVA' || !tipo;
-        });
-        const somaPagosSinal = pagamentosSinal.reduce(
-          (acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0),
-          0
-        );
+        const totaisPag = pagamentosPorReserva.get(resId) || { sinal: 0, checkout: 0 };
         const valorReservaPago =
-          somaPagosSinal > 0 ? somaPagosSinal : Number(getVal(reserva, 'valorpago', 'valorPago') || 0);
-
-        const pagamentosCheckout = pagamentosDaReserva.filter((p: any) => {
-          const tipo = getVal(p, 'tipolancamento', 'tipoLancamento');
-          return tipo === 'SALDO_RESERVA' || tipo === 'CONSUMO_EXTRA';
-        });
-        const valorCheckoutPago = pagamentosCheckout.reduce(
-          (acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0),
-          0
-        );
+          totaisPag.sinal > 0 ? totaisPag.sinal : Number(getVal(reserva, 'valorpago', 'valorPago') || 0);
+        const valorCheckoutPago = totaisPag.checkout;
 
         const titular = hospedeMap.get(hospedeId);
 
-        // Localiza ficha FNRH da reserva
-        const fnrhVinculada = cadastrosFnrhApi.find((f: any) => {
-          if (f.reservaid && Number(f.reservaid) === Number(resId)) return true;
-          if (cadastroid && Number(f.cadastroid) === Number(cadastroid)) return true;
-          const fEntrada = extrairDataIso(f.dataentrada);
-          if (f.hospedeid && Number(f.hospedeid) === hospedeId && fEntrada === entradaRes) return true;
-          return false;
-        });
+        const acompsDaReserva: any[] =
+          acompsPorReserva.get(resId) ||
+          (cadastroid ? acompsPorCadastro.get(String(cadastroid)) : undefined) ||
+          (Array.isArray(reserva.acompanhantes) ? reserva.acompanhantes : []);
 
-        const acompsDaReserva: any[] = Array.isArray(fnrhVinculada?.acompanhantes)
-          ? fnrhVinculada.acompanhantes
-          : [];
-
-        const dataNascTitular = fnrhVinculada?.datanascimento || getVal(titular, 'datanascimento', 'dataNascimento');
+        const dataNascTitular = getVal(titular, 'datanascimento', 'dataNascimento');
         const idadeTitular = calcularIdade(dataNascTitular);
-        const titularCortesia = Boolean(fnrhVinculada?.titular_cortesia ?? fnrhVinculada?.titularCortesia ?? false);
+        const titularCortesia = Boolean(
+          getVal(reserva, 'titular_cortesia', 'titularCortesia') ??
+          getVal(titular, 'cortesia', 'cortesia') ??
+          false
+        );
 
-        // Conta TODOS os adultos e crianças meias presentes (incluindo cortesias, para o Seu Getúlio ver o total real de pessoas)
         let adultosPresentes = 0;
         let criancasMeiaPresentes = 0;
         let qtdCortesias = titularCortesia ? 1 : 0;
@@ -291,7 +300,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
           }
 
           acompsDaReserva.forEach((a: any) => {
-            if (a.cortesia) {
+            if (getVal(a, 'cortesia', 'cortesia')) {
               qtdCortesias++;
             }
             const dataNascAcomp = getVal(a, 'datanascimento', 'dataNascimento');
@@ -322,7 +331,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
         let totalHospedagem = Number(getVal(reserva, 'valortotal', 'valorTotal') || 0);
 
         if (!totalHospedagem || totalHospedagem <= 0) {
-          const pacote = pacotes?.find((p: any) => String(getVal(p, 'pacoteid', 'pacoteId')) === pacoteId);
+          const pacote = pacoteMap.get(pacoteId);
           let valorBasePessoa = pacote ? Number(getVal(pacote, 'valor', 'valor') || 0) : 0;
 
           if (!valorBasePessoa) {
@@ -346,9 +355,16 @@ export const PaginaDashboardExecutivo: React.FC = () => {
         }
 
         const statusAtual = String(getVal(reserva, 'statusreserva', 'statusReserva') || '').toUpperCase();
-        const totalGeral = Number((valorCheckoutPago + valorBar + valorLojinha + valorReservaPago).toFixed(2));
 
-        // Cálculo de débitos x créditos
+        // REGRA CORRIGIDA (SEM DUPLA CONTAGEM):
+        // O valor pago no check-out já inclui o saldo das diárias + consumos da lojinha + consumos do bar.
+        // Portanto, soma-se Valor Check-out + Valor Reserva (Sinal).
+        // Se ainda não houve pagamento no check-out (ex: reserva em andamento), soma-se Sinal + Consumos lançados.
+        const totalGeral =
+          valorCheckoutPago > 0
+            ? Number((valorCheckoutPago + valorReservaPago).toFixed(2))
+            : Number((valorReservaPago + valorBar + valorLojinha).toFixed(2));
+
         const totalDebitoHospede = Number((totalHospedagem + valorBar + valorLojinha).toFixed(2));
         const totalJaPago = Number((valorReservaPago + valorCheckoutPago).toFixed(2));
         const diferencaCalculada = Math.max(0, Number((totalDebitoHospede - totalJaPago).toFixed(2)));
@@ -394,8 +410,8 @@ export const PaginaDashboardExecutivo: React.FC = () => {
           totalHospedagem,
           dataReserva: extrairDataIso(
             getVal(reserva, 'datareserva', 'dataReserva') ||
-              getVal(reserva, 'datainclusao', 'dataInclusao') ||
-              getVal(reserva, 'dataentrada', 'dataEntrada')
+            getVal(reserva, 'datainclusao', 'dataInclusao') ||
+            getVal(reserva, 'dataentrada', 'dataEntrada')
           ),
           valorReserva: valorReservaPago,
           valorLojinha,
@@ -411,13 +427,12 @@ export const PaginaDashboardExecutivo: React.FC = () => {
       .sort((a, b) =>
         String(a.quarto || '').localeCompare(String(b.quarto || ''), undefined, { numeric: true, sensitivity: 'base' })
       );
-  }, [reservasFiltradas, consumosFiltrados, pagamentosFiltrados, quartos, pacotes, hospedes, hospedesLive, cadastrosFnrhApi]);
+  }, [reservasFiltradas, consumosFiltrados, pagamentosFiltrados, quartos, pacotes, hospedes, acompanhantesPeriodo]);
 
-  // 4. INDICADORES MACRO EXECUTIVOS
+  // 4. INDICADORES MACRO EXECUTIVOS (SEM DUPLA CONTAGEM)
   const analyticsExecutivo = useMemo(() => {
     const totalSinalReserva = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.valorReserva || 0), 0);
     const totalSaldoCheckout = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.valorCheckout || 0), 0);
-    const totalReceitaHospedagem = totalSinalReserva + totalSaldoCheckout;
 
     const totalLojinha = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.valorLojinha || 0), 0);
     const totalBar = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.valorBar || 0), 0);
@@ -429,24 +444,35 @@ export const PaginaDashboardExecutivo: React.FC = () => {
       })
       .reduce((acc, c: any) => acc + Number(getVal(c, 'valortotal', 'valorTotal') || 0), 0);
 
-    const faturamentoBrutoRealizado = totalReceitaHospedagem + totalLojinha + totalBar + totalFrigobarServicos;
+    const faturamentoReservasSemDuplicidade = resumoAnaliticoReservas.reduce(
+      (acc, r) => acc + Number(r.total || 0),
+      0
+    );
+    const faturamentoBrutoRealizado = Number(
+      (faturamentoReservasSemDuplicidade + totalFrigobarServicos).toFixed(2)
+    );
 
-    const somarPorForma = (forma: string) => {
-      return pagamentosFiltrados
-        .filter((p: any) => getVal(p, 'formapagamento', 'formaPagamento') === forma)
-        .reduce((acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0), 0);
-    };
+    // Parcela referente exclusivamente a diárias/hospedagem dentro do faturamento realizado
+    const totalReceitaHospedagem = Math.max(
+      0,
+      Number((faturamentoReservasSemDuplicidade - totalBar - totalLojinha).toFixed(2))
+    );
 
-    const receitaPIX = somarPorForma('PIX');
-    const receitaCredito = somarPorForma('CARTAO_CREDITO');
-    const receitaDebito = somarPorForma('CARTAO_DEBITO');
-    const receitaDinheiro = somarPorForma('DINHEIRO');
-    const receitaOutros = pagamentosFiltrados
-      .filter((p: any) => {
-        const f = getVal(p, 'formapagamento', 'formaPagamento');
-        return !['PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO', 'DINHEIRO'].includes(f);
-      })
-      .reduce((acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0), 0);
+    let receitaPIX = 0;
+    let receitaCredito = 0;
+    let receitaDebito = 0;
+    let receitaDinheiro = 0;
+    let receitaOutros = 0;
+
+    for (const p of pagamentosFiltrados as any[]) {
+      const f = getVal(p, 'formapagamento', 'formaPagamento');
+      const val = Number(getVal(p, 'valor', 'valor') || 0);
+      if (f === 'PIX') receitaPIX += val;
+      else if (f === 'CARTAO_CREDITO') receitaCredito += val;
+      else if (f === 'CARTAO_DEBITO') receitaDebito += val;
+      else if (f === 'DINHEIRO') receitaDinheiro += val;
+      else receitaOutros += val;
+    }
 
     const totalFormasPagamento = receitaPIX + receitaCredito + receitaDebito + receitaDinheiro + receitaOutros || 1;
     const totalSaldosPendentes = resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.saldoPendente || 0), 0);
@@ -541,7 +567,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
     );
   }, [tabelaFiltrada]);
 
-  // 5. EXPORTAÇÃO EXCEL (100% PRESERVADA)
+  // 5. EXPORTAÇÃO EXCEL (FÓRMULA CORRIGIDA SEM DUPLA CONTAGEM)
   const exportarRelatorioExecutivo = () => {
     if (resumoAnaliticoReservas.length === 0) {
       alert('Não há dados para exportar no período selecionado.');
@@ -602,16 +628,17 @@ export const PaginaDashboardExecutivo: React.FC = () => {
     const ws = XLSX.utils.aoa_to_sheet(wsData);
 
     const totalRowIndex = wsData.length - 1;
-    const totalRowExcel = totalRowIndex + 1;
     const firstDataRow = 4;
     const lastDataRow = totalRowIndex;
 
+    // Fórmula por linha: se houver check-out pago (L > 0), soma Check-out + Reserva (L + I);
+    // caso contrário, soma Bar + Loja + Reserva (J + K + I)
     resumoAnaliticoReservas.forEach((r, idx) => {
       const rowExcel = firstDataRow + idx;
       const cellRef = XLSX.utils.encode_cell({ r: 3 + idx, c: 12 });
       ws[cellRef] = {
         t: 'n',
-        f: `L${rowExcel}+K${rowExcel}+J${rowExcel}+I${rowExcel}`,
+        f: `IF(L${rowExcel}>0,L${rowExcel}+I${rowExcel},J${rowExcel}+K${rowExcel}+I${rowExcel})`,
         v: Number(r.total || 0),
       };
     });
@@ -652,18 +679,16 @@ export const PaginaDashboardExecutivo: React.FC = () => {
       v: analyticsExecutivo.totalSaldoCheckout,
     };
 
-    const totalGeralFinal =
-      analyticsExecutivo.totalSaldoCheckout +
-      analyticsExecutivo.totalBar +
-      analyticsExecutivo.totalLojinha +
-      analyticsExecutivo.totalSinalReserva;
+    const totalGeralFinal = Number(
+      resumoAnaliticoReservas.reduce((acc, r) => acc + Number(r.total || 0), 0).toFixed(2)
+    );
 
+    // Total Geral no rodapé soma a coluna Total Geral (M4:M{lastDataRow})
     ws[XLSX.utils.encode_cell({ r: totalRowIndex, c: 12 })] = {
       t: 'n',
-      f: `L${totalRowExcel}+K${totalRowExcel}+J${totalRowExcel}+I${totalRowExcel}`,
+      f: `SUM(M${firstDataRow}:M${lastDataRow})`,
       v: totalGeralFinal,
     };
-   
 
     ws['!merges'] = [
       { s: { r: 0, c: 0 }, e: { r: 0, c: colunas.length - 1 } },
@@ -871,7 +896,10 @@ export const PaginaDashboardExecutivo: React.FC = () => {
             onClick={async () => {
               setCarregandoAtualizacao(true);
               try {
-                await Promise.all([recarregarDados(), carregarAcompanhantesEIdades()]);
+                await Promise.all([
+                  recarregarDados(true),
+                  carregarAcompanhantesDoPeriodo(dataInicioFiltro, dataFimFiltro),
+                ]);
               } finally {
                 setCarregandoAtualizacao(false);
               }
@@ -952,11 +980,10 @@ export const PaginaDashboardExecutivo: React.FC = () => {
                 key={p.id}
                 type="button"
                 onClick={() => handleMudarPeriodo(p.id as TipoPeriodo)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  tipoPeriodo === p.id
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${tipoPeriodo === p.id
                     ? 'bg-[#053d1e] text-white shadow-xs'
                     : 'bg-[#f8f9fa] text-[#414941] hover:bg-[#e6f4ea] border border-[#c1c9bf]'
-                }`}
+                  }`}
               >
                 {p.label}
               </button>
@@ -980,7 +1007,7 @@ export const PaginaDashboardExecutivo: React.FC = () => {
             </h3>
           </div>
           <p className="text-[11px] text-[#137333] font-semibold mt-3 pt-2 border-t border-[#f3f4f6] flex items-center gap-1">
-            <ArrowUpRight className="w-3.5 h-3.5" /> Total Realizado (Hospedagem + Bar + Loja)
+            <ArrowUpRight className="w-3.5 h-3.5" /> Total Realizado (Sinais + Check-outs)
           </p>
         </div>
 
@@ -1359,9 +1386,8 @@ export const PaginaDashboardExecutivo: React.FC = () => {
                         {formatarMoeda(item.total)}
                       </td>
                       <td
-                        className={`min-w-[95px] py-2 px-2 text-right font-bold text-[11px] whitespace-nowrap ${
-                          item.saldoPendente > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'
-                        }`}
+                        className={`min-w-[95px] py-2 px-2 text-right font-bold text-[11px] whitespace-nowrap ${item.saldoPendente > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'
+                          }`}
                       >
                         {formatarMoeda(item.saldoPendente)}
                       </td>
@@ -1418,9 +1444,8 @@ export const PaginaDashboardExecutivo: React.FC = () => {
                         {formatarMoeda(totaisGrid.total)}
                       </td>
                       <td
-                        className={`min-w-[95px] py-2.5 px-2 text-right font-extrabold text-[11px] whitespace-nowrap ${
-                          totaisGrid.saldoPendente > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'
-                        }`}
+                        className={`min-w-[95px] py-2.5 px-2 text-right font-extrabold text-[11px] whitespace-nowrap ${totaisGrid.saldoPendente > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'
+                          }`}
                       >
                         {formatarMoeda(totaisGrid.saldoPendente)}
                       </td>

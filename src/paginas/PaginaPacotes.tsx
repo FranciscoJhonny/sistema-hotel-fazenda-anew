@@ -1,43 +1,40 @@
-import React, { useState, useEffect, useMemo } from 'react';
 import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Coffee,
+  Compass,
+  Info,
+  LoaderCircle,
+  Moon,
+  Package,
+  Pencil,
   Plus,
   Search,
-  Pencil,
-  Trash2,
-  X,
-  LoaderCircle,
-  CheckCircle2,
-  AlertTriangle,
-  Sparkles,
-  Coffee,
-  Utensils,
-  Moon,
-  Compass,
-  Calendar,
-  Users,
-  Check,
-  Package,
-  Sun,
   ShieldAlert,
-  Info,
+  Sparkles,
+  Trash2,
+  Users,
+  Utensils,
+  X,
 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../contextos/ContextoHotel';
+import { pacoteService } from '../servicos/api/PacoteService';
+import { Pacote } from '../tipos';
 import {
-  formatarData,
-  formatarMoeda,
   aplicarMascaraMoeda,
   desformatarMoeda,
+  formatarData,
+  formatarMoeda,
 } from '../utilitarios/formatadores';
-import { Pacote } from '../tipos';
-import { pacoteService } from '../servicos/api/PacoteService';
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (PostgreSQL)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
 };
 
-// Extrai data sem bloquear anos reais que estejam no banco (ex: 2020 a 2099)
 const extrairDataIsoSegura = (valor: any): string => {
   if (!valor) return '';
   const str = String(valor).slice(0, 10);
@@ -47,7 +44,6 @@ const extrairDataIsoSegura = (valor: any): string => {
   return str;
 };
 
-// Converte a string de data em ISO com horário, ou null se estiver vazia
 const formatarDataParaApi = (dataStr: string): string | null => {
   if (!dataStr || !dataStr.trim()) {
     return null;
@@ -107,34 +103,34 @@ const obterBadgeTipoPacote = (tipo?: string) => {
 };
 
 export const PaginaPacotes: React.FC = () => {
-  const { reservas, recarregarDados } = useHotel();
+  const { pacotes: pacotesContexto, reservas, recarregarDados } = useHotel();
 
-  const [pacotes, setPacotes] = useState<Pacote[]>([]);
-  const [carregandoListagem, setCarregandoListagem] = useState<boolean>(true);
+  // Inicializa com os pacotes do contexto para renderização instantânea (sem spinner inicial)
+  const [pacotes, setPacotes] = useState<Pacote[]>(pacotesContexto || []);
+  const [carregandoListagem, setCarregandoListagem] = useState<boolean>(
+    !pacotesContexto || pacotesContexto.length === 0
+  );
 
-  // Estados de Filtro
   const [busca, setBusca] = useState<string>('');
   const [filtroTipo, setFiltroTipo] = useState<string>('TODOS');
   const [filtroStatus, setFiltroStatus] = useState<'TODOS' | 'ATIVOS' | 'INATIVOS'>('TODOS');
 
-  // Estados do Modal
   const [modalAberta, setModalAberta] = useState<boolean>(false);
   const [pacoteEditando, setPacoteEditando] = useState<any | null>(null);
   const [formulario, setFormulario] = useState<FormularioPacoteState>(estadoInicialFormulario);
 
-  // Estados de Exclusão
   const [modalExclusaoAberta, setModalExclusaoAberta] = useState<boolean>(false);
   const [pacoteParaExcluir, setPacoteParaExcluir] = useState<any | null>(null);
   const [qtdReservasVinculadas, setQtdReservasVinculadas] = useState<number>(0);
 
-  // Status de Processamento
   const [carregandoAcao, setCarregandoAcao] = useState<boolean>(false);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
 
-  const carregarPacotes = async () => {
-    setCarregandoListagem(true);
+  const carregarPacotes = useCallback(async (silencioso = false) => {
+    if (!silencioso) setCarregandoListagem(true);
     try {
+      // Busca todos (incluindo inativos) para suportar o filtro de status da tela
       const res = await pacoteService.listar();
       if (res.sucesso && res.dados) {
         setPacotes(res.dados);
@@ -144,13 +140,14 @@ export const PaginaPacotes: React.FC = () => {
     } catch (err: any) {
       setMensagemErro(`Falha de conexão: ${err.message}`);
     } finally {
-      setCarregandoListagem(false);
+      if (!silencioso) setCarregandoListagem(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    carregarPacotes();
-  }, []);
+    const jaTemDados = pacotesContexto && pacotesContexto.length > 0;
+    carregarPacotes(jaTemDados);
+  }, [carregarPacotes]);
 
   const exibirSucesso = (msg: string) => {
     setMensagemSucesso(msg);
@@ -164,8 +161,8 @@ export const PaginaPacotes: React.FC = () => {
   };
 
   const pacotesFiltrados = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
     return (pacotes || []).filter((pacote: any) => {
-      const termo = busca.trim().toLowerCase();
       const nome = String(getVal(pacote, 'nome', 'nome') || '').toLowerCase();
       const desc = String(getVal(pacote, 'descricao', 'descricao') || '').toLowerCase();
       const correspondeBusca = !termo || nome.includes(termo) || desc.includes(termo);
@@ -196,9 +193,7 @@ export const PaginaPacotes: React.FC = () => {
     setPacoteEditando(pacote);
 
     const valorNumerico = Number(
-      getVal(pacote, 'valor', 'valor') ??
-      getVal(pacote, 'valoradulto', 'valorAdulto') ??
-      0
+      getVal(pacote, 'valor', 'valor') ?? getVal(pacote, 'valoradulto', 'valorAdulto') ?? 0
     );
 
     const tipoDetectado = String(
@@ -291,7 +286,6 @@ export const PaginaPacotes: React.FC = () => {
       const dataInicioValida = formatarDataParaApi(formulario.datainicio);
       const dataFimValida = formatarDataParaApi(formulario.datafim);
 
-      // Payload limpo e compatível com PacotePostDto / PacotePutDto
       const payload: any = {
         ...(pacoteEditando ? { pacoteId } : {}),
         nome: formulario.nome.trim(),
@@ -324,8 +318,8 @@ export const PaginaPacotes: React.FC = () => {
         } else {
           exibirSucesso(`Pacote "${payload.nome}" atualizado com sucesso!`);
           setModalAberta(false);
-          await carregarPacotes();
-          await recarregarDados();
+          await carregarPacotes(true);
+          recarregarDados(true);
         }
       } else {
         const res = await pacoteService.criar(payload);
@@ -334,8 +328,8 @@ export const PaginaPacotes: React.FC = () => {
         } else {
           exibirSucesso(`Pacote "${payload.nome}" criado com sucesso!`);
           setModalAberta(false);
-          await carregarPacotes();
-          await recarregarDados();
+          await carregarPacotes(true);
+          recarregarDados(true);
         }
       }
     } catch (err: any) {
@@ -373,8 +367,8 @@ export const PaginaPacotes: React.FC = () => {
           exibirSucesso(`Pacote "${nomePacote}" foi desativado com sucesso (possuía reservas vinculadas).`);
           setModalExclusaoAberta(false);
           setPacoteParaExcluir(null);
-          await carregarPacotes();
-          await recarregarDados();
+          await carregarPacotes(true);
+          recarregarDados(true);
         }
       } else {
         const res = await pacoteService.excluir(pacoteId);
@@ -386,15 +380,15 @@ export const PaginaPacotes: React.FC = () => {
             exibirSucesso(`Pacote "${nomePacote}" foi desativado com sucesso.`);
             setModalExclusaoAberta(false);
             setPacoteParaExcluir(null);
-            await carregarPacotes();
-            await recarregarDados();
+            await carregarPacotes(true);
+            recarregarDados(true);
           }
         } else {
           exibirSucesso(`Pacote "${nomePacote}" excluído com sucesso!`);
           setModalExclusaoAberta(false);
           setPacoteParaExcluir(null);
-          await carregarPacotes();
-          await recarregarDados();
+          await carregarPacotes(true);
+          recarregarDados(true);
         }
       }
     } catch (err: any) {
@@ -486,11 +480,10 @@ export const PaginaPacotes: React.FC = () => {
                 key={st.id}
                 type="button"
                 onClick={() => setFiltroStatus(st.id as any)}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === st.id
+                className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${filtroStatus === st.id
                     ? 'bg-[#053d1e] text-white shadow-xs'
                     : 'text-[#414941] hover:bg-white'
-                }`}
+                  }`}
               >
                 {st.label}
               </button>
@@ -538,9 +531,8 @@ export const PaginaPacotes: React.FC = () => {
             return (
               <div
                 key={String(pId)}
-                className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-xs transition-all hover:shadow-md ${
-                  eAtivo ? 'border-[#c1c9bf]' : 'border-slate-300 bg-slate-50/70 opacity-80'
-                }`}
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-xs transition-all hover:shadow-md ${eAtivo ? 'border-[#c1c9bf]' : 'border-slate-300 bg-slate-50/70 opacity-80'
+                  }`}
               >
                 <div>
                   <div className="flex items-start justify-between gap-3 mb-3">
@@ -615,31 +607,28 @@ export const PaginaPacotes: React.FC = () => {
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                          cafe
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${cafe
                             ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                             : 'bg-gray-100 text-gray-400 border-gray-200 line-through'
-                        }`}
+                          }`}
                       >
                         <Coffee className="h-3.5 w-3.5" /> Café da Manhã
                       </span>
 
                       <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                          almoco
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${almoco
                             ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                             : 'bg-gray-100 text-gray-400 border-gray-200 line-through'
-                        }`}
+                          }`}
                       >
                         <Utensils className="h-3.5 w-3.5" /> Almoço
                       </span>
 
                       <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                          jantar
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${jantar
                             ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                             : 'bg-gray-100 text-gray-400 border-gray-200 line-through'
-                        }`}
+                          }`}
                       >
                         <Moon className="h-3.5 w-3.5" /> Jantar
                       </span>
@@ -679,7 +668,7 @@ export const PaginaPacotes: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL DE CADASTRO E EDIÇÃO PADRONIZADO */}
+      {/* MODAL DE CADASTRO E EDIÇÃO */}
       {modalAberta && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in overflow-y-auto"
@@ -687,7 +676,6 @@ export const PaginaPacotes: React.FC = () => {
           aria-modal="true"
         >
           <div className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-[#c1c9bf] overflow-hidden my-4 animate-in fade-in zoom-in-95 duration-200">
-            {/* Cabeçalho Verde Escuro */}
             <div className="bg-[#053d1e] px-6 py-4 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-white/10 rounded-xl">
@@ -711,7 +699,6 @@ export const PaginaPacotes: React.FC = () => {
               </button>
             </div>
 
-            {/* Conteúdo do Formulário */}
             <form onSubmit={handleSalvar} className="p-6 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
@@ -745,7 +732,6 @@ export const PaginaPacotes: React.FC = () => {
                 </div>
               </div>
 
-              {/* Valor e Hóspedes */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-[#191c1d] mb-1">
@@ -811,7 +797,6 @@ export const PaginaPacotes: React.FC = () => {
                 </div>
               </div>
 
-              {/* Datas de Validade (Opcionais para todos os tipos) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-[#191c1d] mb-1">
@@ -839,7 +824,6 @@ export const PaginaPacotes: React.FC = () => {
                 </div>
               </div>
 
-              {/* Descrição Detalhada */}
               <div>
                 <label className="block text-xs font-bold text-[#191c1d] mb-1">
                   Descrição Detalhada do Pacote
@@ -853,18 +837,16 @@ export const PaginaPacotes: React.FC = () => {
                 />
               </div>
 
-              {/* Checkboxes de Inclusões */}
               <div>
                 <label className="block text-xs font-bold text-[#191c1d] mb-2">
                   Inclusões e Benefícios do Pacote:
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <label
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
-                      formulario.incluicafemanha
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${formulario.incluicafemanha
                         ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold'
                         : 'border-gray-200 bg-gray-50 text-gray-600'
-                    }`}
+                      }`}
                   >
                     <input
                       type="checkbox"
@@ -877,11 +859,10 @@ export const PaginaPacotes: React.FC = () => {
                   </label>
 
                   <label
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
-                      formulario.incluialmoco
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${formulario.incluialmoco
                         ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold'
                         : 'border-gray-200 bg-gray-50 text-gray-600'
-                    }`}
+                      }`}
                   >
                     <input
                       type="checkbox"
@@ -894,13 +875,12 @@ export const PaginaPacotes: React.FC = () => {
                   </label>
 
                   <label
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border transition-colors ${
-                      formulario.tipopacote === 'DAY_USE'
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border transition-colors ${formulario.tipopacote === 'DAY_USE'
                         ? 'border-gray-200 bg-gray-200 text-gray-400 cursor-not-allowed opacity-60'
                         : formulario.incluijantar
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold cursor-pointer'
-                        : 'border-gray-200 bg-gray-50 text-gray-600 cursor-pointer'
-                    }`}
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold cursor-pointer'
+                          : 'border-gray-200 bg-gray-50 text-gray-600 cursor-pointer'
+                      }`}
                   >
                     <input
                       type="checkbox"
@@ -914,11 +894,10 @@ export const PaginaPacotes: React.FC = () => {
                   </label>
 
                   <label
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
-                      formulario.incluipasseios
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${formulario.incluipasseios
                         ? 'border-purple-500 bg-purple-50 text-purple-950 font-bold'
                         : 'border-gray-200 bg-gray-50 text-gray-600'
-                    }`}
+                      }`}
                   >
                     <input
                       type="checkbox"
@@ -932,7 +911,6 @@ export const PaginaPacotes: React.FC = () => {
                 </div>
               </div>
 
-              {/* Status Ativo / Inativo */}
               <div className="flex items-center justify-between rounded-xl border border-[#c1c9bf] bg-[#f8f9fa] p-3.5">
                 <div>
                   <span className="text-xs font-bold text-[#191c1d] block">Status do Pacote</span>
@@ -951,7 +929,6 @@ export const PaginaPacotes: React.FC = () => {
                 </label>
               </div>
 
-              {/* Rodapé da Modal */}
               <div className="flex items-center justify-end gap-3 border-t border-[#f3f4f6] pt-4">
                 <button
                   type="button"

@@ -1,21 +1,20 @@
 import {
-  ArrowUpRight,
-  Download,
-  TrendingUp,
   AlertCircle,
+  ArrowUpRight,
   Calendar,
+  Download,
   LoaderCircle,
   RefreshCw,
-  Users,
   Search,
+  TrendingUp,
+  Users,
 } from 'lucide-react';
-import React, { useState, useMemo } from 'react';
-import { useHotel } from '../contextos/ContextoHotel';
-import { formatarData, formatarMoeda } from '../utilitarios/formatadores';
-import { Pagamento, Reserva, ConsumoExtra } from '../tipos';
+import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx-js-style';
+import { useHotel } from '../contextos/ContextoHotel';
+import { Quarto } from '../tipos';
+import { formatarData, formatarMoeda } from '../utilitarios/formatadores';
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (Supabase)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -41,14 +40,14 @@ export const PaginaFinanceiro: React.FC = () => {
 
   // 1. FILTRAR RESERVAS
   const reservasDoPeriodo = useMemo(() => {
+    const inicio = usarFiltroData && dataInicioFiltro ? new Date(dataInicioFiltro + 'T00:00:00') : null;
+    const fim = usarFiltroData && dataFimFiltro ? new Date(dataFimFiltro + 'T23:59:59') : null;
+
     return (reservas || []).filter((r: any) => {
       const status = getVal(r, 'statusreserva', 'statusReserva');
       if (!statusPermitidos.includes(status)) return false;
 
-      if (usarFiltroData && dataInicioFiltro && dataFimFiltro) {
-        const inicio = new Date(dataInicioFiltro + 'T00:00:00');
-        const fim = new Date(dataFimFiltro + 'T23:59:59');
-
+      if (inicio && fim) {
         const dataReferencia =
           getVal(r, 'dataentrada', 'dataEntrada') ||
           getVal(r, 'datareserva', 'dataReserva') ||
@@ -66,131 +65,113 @@ export const PaginaFinanceiro: React.FC = () => {
     });
   }, [reservas, dataInicioFiltro, dataFimFiltro, usarFiltroData]);
 
-  // 2. PAGAMENTOS E CONSUMOS VINCULADOS
-  const pagamentosDoPeriodo = useMemo(() => {
-    if (!pagamentos || pagamentos.length === 0) return [];
-    if (!usarFiltroData || !dataInicioFiltro || !dataFimFiltro) {
-      return pagamentos.filter((p: any) => {
-        const st = getVal(p, 'status', 'status');
-        return st === 'CONFIRMADO' || st === 'PAGO';
-      });
-    }
-    const idsReservasPeriodo = new Set(
-      reservasDoPeriodo.map((r: any) => String(getVal(r, 'reservaid', 'reservaId')))
-    );
-    return pagamentos.filter((p: any) => {
-      const st = getVal(p, 'status', 'status');
-      if (st !== 'CONFIRMADO' && st !== 'PAGO') return false;
+  // 2. AGRUPAMENTO O(1) DE QUARTOS, PAGAMENTOS E CONSUMOS POR RESERVA
+  const quartoMap = useMemo(() => {
+    const map = new Map<string, Quarto>();
+    (quartos || []).forEach((q: any) => {
+      map.set(String(getVal(q, 'quartoid', 'quartoId')), q);
+    });
+    return map;
+  }, [quartos]);
+
+  const pagamentosPorReservaMap = useMemo(() => {
+    const map = new Map<string, { sinal: number; checkout: number }>();
+    for (const p of (pagamentos || []) as any[]) {
+      const st = String(getVal(p, 'status', 'status') || '').toUpperCase();
+      if (st !== 'CONFIRMADO' && st !== 'PAGO') continue;
+
       const resId = String(getVal(p, 'reservaid', 'reservaId'));
-      return idsReservasPeriodo.has(resId);
-    });
-  }, [pagamentos, reservasDoPeriodo, usarFiltroData, dataInicioFiltro, dataFimFiltro]);
+      const tipo = getVal(p, 'tipolancamento', 'tipoLancamento');
+      const val = Number(getVal(p, 'valor', 'valor') || 0);
 
-  const consumosDessasReservas = useMemo(() => {
-    if (!consumosExtras || consumosExtras.length === 0) return [];
-    if (!usarFiltroData || !dataInicioFiltro || !dataFimFiltro) {
-      return consumosExtras.filter((c: any) => getVal(c, 'ativo', 'ativo') !== false);
+      const atual = map.get(resId) || { sinal: 0, checkout: 0 };
+      if (tipo === 'SALDO_RESERVA' || tipo === 'CONSUMO_EXTRA') {
+        atual.checkout += val;
+      } else if (tipo === 'SINAL_RESERVA' || !tipo) {
+        atual.sinal += val;
+      }
+      map.set(resId, atual);
     }
-    const idsReservasPeriodo = new Set(
-      reservasDoPeriodo.map((r: any) => String(getVal(r, 'reservaid', 'reservaId')))
-    );
-    return consumosExtras.filter((c: any) => {
-      const resId = String(getVal(c, 'reservaid', 'reservaId'));
-      const ativo = getVal(c, 'ativo', 'ativo') !== false;
-      return idsReservasPeriodo.has(resId) && ativo;
-    });
-  }, [consumosExtras, reservasDoPeriodo, usarFiltroData, dataInicioFiltro, dataFimFiltro]);
+    return map;
+  }, [pagamentos]);
 
-  // 3. RESUMO CONSOLIDADO DISCRIMINADO POR RESERVA
+  const consumosPorReservaMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { valorLojinha: number; itensLojinha: string[]; valorBar: number; itensBar: string[] }
+    >();
+
+    for (const c of (consumosExtras || []) as any[]) {
+      if (getVal(c, 'ativo', 'ativo') === false) continue;
+
+      const resId = String(getVal(c, 'reservaid', 'reservaId'));
+      const cat = String(getVal(c, 'categoria', 'categoria') || '').toUpperCase();
+      const val = Number(getVal(c, 'valortotal', 'valorTotal') || 0);
+      const qtd = getVal(c, 'quantidade', 'quantidade') || 1;
+      const desc = getVal(c, 'descricao', 'descricao') || getVal(c, 'categoria', 'categoria');
+
+      const atual = map.get(resId) || {
+        valorLojinha: 0,
+        itensLojinha: [],
+        valorBar: 0,
+        itensBar: [],
+      };
+
+      if (cat === 'LOJINHA') {
+        atual.valorLojinha += val;
+        atual.itensLojinha.push(`${qtd}x ${desc}`);
+      } else if (cat === 'BAR') {
+        atual.valorBar += val;
+        atual.itensBar.push(`${qtd}x ${desc}`);
+      }
+
+      map.set(resId, atual);
+    }
+
+    return map;
+  }, [consumosExtras]);
+
+  // 3. RESUMO CONSOLIDADO DISCRIMINADO POR RESERVA (SEM DUPLA CONTAGEM)
   const resumoReservas = useMemo(() => {
     return reservasDoPeriodo
       .map((reserva: any) => {
         const resId = String(getVal(reserva, 'reservaid', 'reservaId'));
         const quartoId = String(getVal(reserva, 'quartoid', 'quartoId'));
+        const quarto = quartoMap.get(quartoId);
 
-        const quarto = quartos?.find(
-          (q: any) => String(getVal(q, 'quartoid', 'quartoId')) === quartoId
-        );
+        const cons = consumosPorReservaMap.get(resId) || {
+          valorLojinha: 0,
+          itensLojinha: [],
+          valorBar: 0,
+          itensBar: [],
+        };
+        const valorLojinha = cons.valorLojinha;
+        const produtosLojinhaConcat = cons.itensLojinha.join(', ');
+        const valorBar = cons.valorBar;
+        const produtosBarConcat = cons.itensBar.join(', ');
 
-        // Consumos da Lojinha
-        const consumosLojinha = consumosDessasReservas.filter((c: any) => {
-          const cResId = String(getVal(c, 'reservaid', 'reservaId'));
-          const cat = String(getVal(c, 'categoria', 'categoria') || '').toUpperCase();
-          return cResId === resId && cat === 'LOJINHA';
-        });
-        const valorLojinha = consumosLojinha.reduce(
-          (acc, c: any) => acc + Number(getVal(c, 'valortotal', 'valorTotal') || 0),
-          0
-        );
-        const produtosLojinhaConcat =
-          consumosLojinha.length > 0
-            ? consumosLojinha
-                .map(
-                  (c: any) =>
-                    `${getVal(c, 'quantidade', 'quantidade')}x ${
-                      getVal(c, 'descricao', 'descricao') || getVal(c, 'categoria', 'categoria')
-                    }`
-                )
-                .join(', ')
-            : '';
-
-        // Consumos do Bar
-        const consumosBar = consumosDessasReservas.filter((c: any) => {
-          const cResId = String(getVal(c, 'reservaid', 'reservaId'));
-          const cat = String(getVal(c, 'categoria', 'categoria') || '').toUpperCase();
-          return cResId === resId && cat === 'BAR';
-        });
-        const valorBar = consumosBar.reduce(
-          (acc, c: any) => acc + Number(getVal(c, 'valortotal', 'valorTotal') || 0),
-          0
-        );
-        const produtosBarConcat =
-          consumosBar.length > 0
-            ? consumosBar
-                .map(
-                  (c: any) =>
-                    `${getVal(c, 'quantidade', 'quantidade')}x ${
-                      getVal(c, 'descricao', 'descricao') || getVal(c, 'categoria', 'categoria')
-                    }`
-                )
-                .join(', ')
-            : '';
-
-        // Pagamentos desta reserva
-        const pagamentosDaReserva = pagamentosDoPeriodo.filter((p: any) => {
-          return String(getVal(p, 'reservaid', 'reservaId')) === resId;
-        });
-
-        const pagamentosSinal = pagamentosDaReserva.filter((p: any) => {
-          const tipo = getVal(p, 'tipolancamento', 'tipoLancamento');
-          return tipo === 'SINAL_RESERVA' || !tipo;
-        });
-        const somaPagosSinal = pagamentosSinal.reduce(
-          (acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0),
-          0
-        );
+        const pags = pagamentosPorReservaMap.get(resId) || { sinal: 0, checkout: 0 };
         const valorReservaPago =
-          somaPagosSinal > 0 ? somaPagosSinal : Number(getVal(reserva, 'valorpago', 'valorPago') || 0);
-
-        const pagamentosCheckout = pagamentosDaReserva.filter((p: any) => {
-          const tipo = getVal(p, 'tipolancamento', 'tipoLancamento');
-          return tipo === 'SALDO_RESERVA' || tipo === 'CONSUMO_EXTRA';
-        });
-        const valorCheckoutPago = pagamentosCheckout.reduce(
-          (acc, p: any) => acc + Number(getVal(p, 'valor', 'valor') || 0),
-          0
-        );
+          pags.sinal > 0 ? pags.sinal : Number(getVal(reserva, 'valorpago', 'valorPago') || 0);
+        const valorCheckoutPago = pags.checkout;
 
         const totalHospedagem = Number(getVal(reserva, 'valortotal', 'valorTotal') || 0);
-
-        // FÓRMULA: Check-out + Bar + Loja + Reserva (Sinal)
-        const totalGeralCalculado = valorCheckoutPago + valorBar + valorLojinha + valorReservaPago;
-
         const stReserva = String(getVal(reserva, 'statusreserva', 'statusReserva') || '').toUpperCase();
 
-        // CÁLCULO AJUSTADO: Se concluída ou se o check-out já pagou a conta, saldo pendente zera imediatamente
+        // REGRA CORRIGIDA (SEM DUPLA CONTAGEM):
+        // O valor pago no check-out já inclui o saldo das diárias + consumos da lojinha + consumos do bar.
+        // Portanto, soma-se Valor Check-out + Valor Reserva (Sinal).
+        // Se ainda não houve pagamento no check-out (ex: reserva em andamento), soma-se Sinal + Consumos lançados.
+        const totalGeralCalculado =
+          valorCheckoutPago > 0
+            ? Number((valorCheckoutPago + valorReservaPago).toFixed(2))
+            : Number((valorReservaPago + valorBar + valorLojinha).toFixed(2));
+
         let saldoPendente = 0;
-        if (stReserva === 'CONCLUIDA' || valorCheckoutPago >= (totalHospedagem - valorReservaPago + valorBar + valorLojinha)) {
+        if (
+          stReserva === 'CONCLUIDA' ||
+          valorCheckoutPago >= totalHospedagem - valorReservaPago + valorBar + valorLojinha
+        ) {
           saldoPendente = 0;
         } else {
           const totalContaDevida = totalHospedagem + valorBar + valorLojinha;
@@ -224,22 +205,22 @@ export const PaginaFinanceiro: React.FC = () => {
           criancas: criancasReserva,
           dataEntrada: extrairDataIso(getVal(reserva, 'dataentrada', 'dataEntrada')),
           dataSaida: extrairDataIso(getVal(reserva, 'datasaida', 'dataSaida')),
-          totalHospedagem: totalHospedagem,
+          totalHospedagem,
           dataReserva: extrairDataIso(
             getVal(reserva, 'datareserva', 'dataReserva') ||
-              getVal(reserva, 'datainclusao', 'dataInclusao') ||
-              getVal(reserva, 'dataentrada', 'dataEntrada')
+            getVal(reserva, 'datainclusao', 'dataInclusao') ||
+            getVal(reserva, 'dataentrada', 'dataEntrada')
           ),
           valorReserva: valorReservaPago,
           produtosLojinha: produtosLojinhaConcat,
-          valorLojinha: valorLojinha,
+          valorLojinha,
           produtosBar: produtosBarConcat,
-          valorBar: valorBar,
+          valorBar,
           valorCheckout: valorCheckoutPago,
           total: totalGeralCalculado,
-          saldoPendente: saldoPendente,
+          saldoPendente,
           totalHospedes: totalHospedesReserva,
-          status: status,
+          status,
           observacoes: getVal(reserva, 'observacoes', 'observacoes') || '',
           observacoes_checkout: getVal(reserva, 'observacoes_checkout', 'observacoesCheckout') || '',
         };
@@ -250,9 +231,9 @@ export const PaginaFinanceiro: React.FC = () => {
           sensitivity: 'base',
         })
       );
-  }, [reservasDoPeriodo, consumosDessasReservas, pagamentosDoPeriodo, quartos]);
+  }, [reservasDoPeriodo, consumosPorReservaMap, pagamentosPorReservaMap, quartoMap]);
 
-  // 4. CÁLCULOS GERAIS
+  // 4. CÁLCULOS GERAIS (SEM DUPLA CONTAGEM)
   const analytics = useMemo(() => {
     const totalVendasLoja = resumoReservas.reduce((acc, r) => acc + Number(r.valorLojinha || 0), 0);
     const totalVendasBar = resumoReservas.reduce((acc, r) => acc + Number(r.valorBar || 0), 0);
@@ -263,7 +244,10 @@ export const PaginaFinanceiro: React.FC = () => {
     const totalAdultos = resumoReservas.reduce((acc, r) => acc + Number(r.adultos || 0), 0);
     const totalCriancas = resumoReservas.reduce((acc, r) => acc + Number(r.criancas || 0), 0);
 
-    const totalGeralFinal = totalSaldoReserva + totalVendasBar + totalVendasLoja + totalSinalReserva;
+    // Soma o Total Geral de cada reserva (Valor Check-out + Valor Reserva, sem duplicar Bar/Lojinha já pagos no check-out)
+    const totalGeralFinal = Number(
+      resumoReservas.reduce((acc, r) => acc + Number(r.total || 0), 0).toFixed(2)
+    );
     const totalSaldosPendentes = resumoReservas.reduce((acc, r) => acc + Number(r.saldoPendente || 0), 0);
 
     return {
@@ -280,7 +264,7 @@ export const PaginaFinanceiro: React.FC = () => {
     };
   }, [resumoReservas]);
 
-  // 5. EXPORTAÇÃO EXCEL
+  // 5. EXPORTAÇÃO EXCEL (FÓRMULA CORRIGIDA SEM DUPLICAR BAR/LOJA)
   const exportarParaExcel = () => {
     if (resumoReservas.length === 0) {
       alert('Não há dados para exportar. Aplique um filtro primeiro.');
@@ -342,16 +326,17 @@ export const PaginaFinanceiro: React.FC = () => {
     const ws = XLSX.utils.aoa_to_sheet(wsData);
 
     const totalRowIndex = wsData.length - 1;
-    const totalRowExcel = totalRowIndex + 1;
     const firstDataRow = 4;
     const lastDataRow = totalRowIndex;
 
+    // Fórmula por linha: se houver check-out pago (N > 0), soma Check-out + Reserva (N + I);
+    // caso contrário, soma Bar + Loja + Reserva (M + K + I)
     resumoReservas.forEach((r, idx) => {
       const rowExcel = firstDataRow + idx;
       const cellRef = XLSX.utils.encode_cell({ r: 3 + idx, c: 14 });
       ws[cellRef] = {
         t: 'n',
-        f: `N${rowExcel}+M${rowExcel}+K${rowExcel}+I${rowExcel}`,
+        f: `IF(N${rowExcel}>0,N${rowExcel}+I${rowExcel},M${rowExcel}+K${rowExcel}+I${rowExcel})`,
         v: Number(r.total || 0),
       };
     });
@@ -392,9 +377,10 @@ export const PaginaFinanceiro: React.FC = () => {
       v: analytics.totalSaldoReserva,
     };
 
+    // Total Geral no rodapé soma a coluna Total Geral (O4:O{lastDataRow})
     ws[XLSX.utils.encode_cell({ r: totalRowIndex, c: 14 })] = {
       t: 'n',
-      f: `N${totalRowExcel}+M${totalRowExcel}+K${totalRowExcel}+I${totalRowExcel}`,
+      f: `SUM(O${firstDataRow}:O${lastDataRow})`,
       v: analytics.totalGeralFinal,
     };
 
@@ -624,7 +610,7 @@ export const PaginaFinanceiro: React.FC = () => {
             onClick={async () => {
               setCarregandoAtualizacao(true);
               try {
-                await recarregarDados();
+                await recarregarDados(true);
               } finally {
                 setCarregandoAtualizacao(false);
               }
@@ -737,9 +723,7 @@ export const PaginaFinanceiro: React.FC = () => {
               {formatarMoeda(analytics.totalSinalReserva)}
             </h3>
           </div>
-          <p className="text-[10px] text-[#717971] font-semibold truncate">
-            Adiantamentos
-          </p>
+          <p className="text-[10px] text-[#717971] font-semibold truncate">Adiantamentos</p>
         </div>
 
         {/* 3. Check-out */}
@@ -753,9 +737,7 @@ export const PaginaFinanceiro: React.FC = () => {
               {formatarMoeda(analytics.totalSaldoReserva)}
             </h3>
           </div>
-          <p className="text-[10px] text-[#717971] font-semibold truncate">
-            Acerto na Saída
-          </p>
+          <p className="text-[10px] text-[#717971] font-semibold truncate">Acerto na Saída</p>
         </div>
 
         {/* 4. Consumo Lojinha */}
@@ -769,9 +751,7 @@ export const PaginaFinanceiro: React.FC = () => {
               {formatarMoeda(analytics.totalVendasLoja)}
             </h3>
           </div>
-          <p className="text-[10px] text-[#717971] font-semibold truncate">
-            Produtos extras
-          </p>
+          <p className="text-[10px] text-[#717971] font-semibold truncate">Produtos extras</p>
         </div>
 
         {/* 5. Consumo Bar */}
@@ -785,9 +765,7 @@ export const PaginaFinanceiro: React.FC = () => {
               {formatarMoeda(analytics.totalVendasBar)}
             </h3>
           </div>
-          <p className="text-[10px] text-[#717971] font-semibold truncate">
-            Bebidas e porções
-          </p>
+          <p className="text-[10px] text-[#717971] font-semibold truncate">Bebidas e porções</p>
         </div>
 
         {/* 6. Sal. Pendente */}
@@ -801,9 +779,7 @@ export const PaginaFinanceiro: React.FC = () => {
               {formatarMoeda(analytics.totalSaldosPendentes)}
             </h3>
           </div>
-          <p className="text-[10px] text-amber-800 font-semibold truncate">
-            A Receber
-          </p>
+          <p className="text-[10px] text-amber-800 font-semibold truncate">A Receber</p>
         </div>
 
         {/* 7. Total Hóspedes */}
@@ -907,9 +883,8 @@ export const PaginaFinanceiro: React.FC = () => {
                         formatarMoeda(r.valorCheckout)
                       )}
                     </td>
-                    <td className={`py-2 px-2 text-right font-bold text-[11px] whitespace-nowrap ${
-                      r.saldoPendente > 0 ? 'text-[#b91c1c]' : 'text-[#053d1e]'
-                    }`}>
+                    <td className={`py-2 px-2 text-right font-bold text-[11px] whitespace-nowrap ${r.saldoPendente > 0 ? 'text-[#b91c1c]' : 'text-[#053d1e]'
+                      }`}>
                       {formatarMoeda(r.saldoPendente)}
                     </td>
                     <td className="py-2 px-2 text-right font-extrabold text-[#053d1e] text-[11px] whitespace-nowrap">
@@ -956,9 +931,8 @@ export const PaginaFinanceiro: React.FC = () => {
                     <td className="py-2.5 px-2 text-right font-bold text-[#86efac] text-[11px] whitespace-nowrap">
                       {formatarMoeda(analytics.totalSaldoReserva)}
                     </td>
-                    <td className={`py-2.5 px-2 text-right font-extrabold text-[11px] whitespace-nowrap ${
-                      analytics.totalSaldosPendentes > 0 ? 'text-[#fca5a5]' : 'text-[#86efac]'
-                    }`}>
+                    <td className={`py-2.5 px-2 text-right font-extrabold text-[11px] whitespace-nowrap ${analytics.totalSaldosPendentes > 0 ? 'text-[#fca5a5]' : 'text-[#86efac]'
+                      }`}>
                       {formatarMoeda(analytics.totalSaldosPendentes)}
                     </td>
                     <td className="py-2.5 px-2 text-right font-extrabold text-[#86efac] text-[11px] whitespace-nowrap">
@@ -985,16 +959,16 @@ export const PaginaFinanceiro: React.FC = () => {
               <span className="font-bold text-[#053d1e]">{formatarMoeda(analytics.totalSinalReserva)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#414941]">2. Valor Pago no Check-out (Saldo + Extras):</span>
+              <span className="text-[#414941]">2. Valor Pago no Check-out (Saldo + Lojinha + Bar):</span>
               <span className="font-bold text-[#053d1e]">{formatarMoeda(analytics.totalSaldoReserva)}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#414941]">3. Vendas Consumidas na Lojinha:</span>
-              <span className="font-bold text-[#053d1e]">{formatarMoeda(analytics.totalVendasLoja)}</span>
+            <div className="flex justify-between text-[11px] text-slate-500 pl-3">
+              <span>• Discriminado Lojinha (já embutido acima nos check-outs quitados):</span>
+              <span>{formatarMoeda(analytics.totalVendasLoja)}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#414941]">4. Vendas Consumidas no Bar:</span>
-              <span className="font-bold text-[#053d1e]">{formatarMoeda(analytics.totalVendasBar)}</span>
+            <div className="flex justify-between text-[11px] text-slate-500 pl-3">
+              <span>• Discriminado Bar (já embutido acima nos check-outs quitados):</span>
+              <span>{formatarMoeda(analytics.totalVendasBar)}</span>
             </div>
             <div className="border-t border-[#b8f0c2] pt-2 mt-2 flex justify-between">
               <span className="font-bold text-[#053d1e]">TOTAL GERAL FINAL (FATURADO):</span>
@@ -1024,7 +998,11 @@ export const PaginaFinanceiro: React.FC = () => {
 
       {/* Loading Overlay */}
       {carregando && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-xs" role="status" aria-live="polite">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-xs"
+          role="status"
+          aria-live="polite"
+        >
           <div className="bg-white rounded-xl px-5 py-4 shadow-xl flex items-center gap-3 text-sm font-semibold text-[#053d1e]">
             <LoaderCircle className="w-5 h-5 animate-spin" /> Processando dados financeiros...
           </div>

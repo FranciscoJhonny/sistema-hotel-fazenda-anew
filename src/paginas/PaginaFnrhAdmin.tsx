@@ -19,7 +19,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ModalConfirmacao } from '../componentes/comuns/ModalConfirmacao';
 import { ModalConfirmarSinalFnrh } from '../componentes/fnrh/ModalConfirmarSinalFnrh';
 import { ModalDetalhesFnrh } from '../componentes/fnrh/ModalDetalhesFnrh';
@@ -35,7 +35,7 @@ import {
   formatarTelefone,
 } from '../utilitarios/formatadores';
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (Supabase)
+// Helper universal para compatibilidade camelCase (.NET) e lowercase
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -95,7 +95,6 @@ export const calcularValoresReserva = (
     }
   }
 
-  // Helper para limpar campos de data
   const limparData = (val: any): string => {
     if (!val) return '';
     const s = String(val).trim();
@@ -108,41 +107,46 @@ export const calcularValoresReserva = (
 
   // 2. ETAPA 1: Tenta casar com pacote do tipo FERIADO que tenha data
   if (dataEntradaStr && dataSaidaStr) {
-    pacoteObjeto = pacotes.find((p: any) => {
-      const tipo = String(getVal(p, 'tipopacote', 'tipoPacote') || '').toUpperCase().trim();
-      const dtIni = limparData(getVal(p, 'datainicio', 'dataInicio'));
-      const dtFim = limparData(getVal(p, 'datafim', 'dataFim'));
+    pacoteObjeto =
+      pacotes.find((p: any) => {
+        const tipo = String(getVal(p, 'tipopacote', 'tipoPacote') || '').toUpperCase().trim();
+        const dtIni = limparData(getVal(p, 'datainicio', 'dataInicio'));
+        const dtFim = limparData(getVal(p, 'datafim', 'dataFim'));
 
-      if (tipo === 'FERIADO' && dtIni && dtFim) {
-        if (dtFim < hojeIso) return false;
-        return (dataEntradaStr === dtIni && dataSaidaStr === dtFim) ||
-          (dataEntradaStr >= dtIni && dataSaidaStr <= dtFim);
-      }
-      return false;
-    }) || null;
+        if (tipo === 'FERIADO' && dtIni && dtFim) {
+          if (dtFim < hojeIso) return false;
+          return (
+            (dataEntradaStr === dtIni && dataSaidaStr === dtFim) ||
+            (dataEntradaStr >= dtIni && dataSaidaStr <= dtFim)
+          );
+        }
+        return false;
+      }) || null;
   }
 
   // 3. ETAPA 2: Se NÃO for feriado, busca por quantidade de dias nos pacotes de HOSPEDAGEM
   if (!pacoteObjeto) {
-    pacoteObjeto = pacotes.find((p: any) => {
-      const tipo = String(getVal(p, 'tipopacote', 'tipoPacote') || '').toUpperCase().trim();
-      const dtIni = limparData(getVal(p, 'datainicio', 'dataInicio'));
-      const dtFim = limparData(getVal(p, 'datafim', 'dataFim'));
-      const pDias = Number(getVal(p, 'quantidadedias', 'quantidadeDias') || 0);
+    pacoteObjeto =
+      pacotes.find((p: any) => {
+        const tipo = String(getVal(p, 'tipopacote', 'tipoPacote') || '').toUpperCase().trim();
+        const dtIni = limparData(getVal(p, 'datainicio', 'dataInicio'));
+        const dtFim = limparData(getVal(p, 'datafim', 'dataFim'));
+        const pDias = Number(getVal(p, 'quantidadedias', 'quantidadeDias') || 0);
 
-      const ehHospedagemComum = tipo === 'HOSPEDAGEM' || (!dtIni && !dtFim);
-      return ehHospedagemComum && pDias === dias;
-    }) || null;
+        const ehHospedagemComum = tipo === 'HOSPEDAGEM' || (!dtIni && !dtFim);
+        return ehHospedagemComum && pDias === dias;
+      }) || null;
   }
 
   // 4. Se ainda não achou, faz a busca mais tolerante possível
   if (!pacoteObjeto) {
-    pacoteObjeto = pacotes.find((p: any) => {
-      const dtIni = limparData(getVal(p, 'datainicio', 'dataInicio'));
-      const dtFim = limparData(getVal(p, 'datafim', 'dataFim'));
-      const pDias = Number(getVal(p, 'quantidadedias', 'quantidadeDias') || 0);
-      return !dtIni && !dtFim && pDias === dias;
-    }) || null;
+    pacoteObjeto =
+      pacotes.find((p: any) => {
+        const dtIni = limparData(getVal(p, 'datainicio', 'dataInicio'));
+        const dtFim = limparData(getVal(p, 'datafim', 'dataFim'));
+        const pDias = Number(getVal(p, 'quantidadedias', 'quantidadeDias') || 0);
+        return !dtIni && !dtFim && pDias === dias;
+      }) || null;
   }
 
   // 5. Nome e Valor vêm do Pacote encontrado no banco
@@ -170,9 +174,7 @@ export const calcularValoresReserva = (
 
   // 6. Contagem de Hóspedes (Titular + Acompanhantes, descontando cortesias)
   const listaAcomp = getVal(cadastro, 'acompanhantes', 'acompanhantes') || [];
-  const titularCortesia = Boolean(
-    getVal(cadastro, 'titular_cortesia', 'titularCortesia') ?? false
-  );
+  const titularCortesia = Boolean(getVal(cadastro, 'titular_cortesia', 'titularCortesia') ?? false);
 
   let acompAdultosPagantes = 0;
   let criancasGratis = 0;
@@ -222,9 +224,8 @@ export const calcularValoresReserva = (
   const valorTotal = valorAdultos + valorCriancas;
   const valorSinal = valorTotal / 2;
 
-  const detalhe = `${nomePacote}: ${qtdAdultos} ad x ${formatarMoeda(valorPorPessoa)}${
-    qtdCriancasMeia > 0 ? ` + ${qtdCriancasMeia} cr x ${formatarMoeda(valorPorPessoa * 0.5)}` : ''
-  }${qtdCortesias > 0 ? ` • ${qtdCortesias} cortesia(s) (R$ 0,00)` : ''}`;
+  const detalhe = `${nomePacote}: ${qtdAdultos} ad x ${formatarMoeda(valorPorPessoa)}${qtdCriancasMeia > 0 ? ` + ${qtdCriancasMeia} cr x ${formatarMoeda(valorPorPessoa * 0.5)}` : ''
+    }${qtdCortesias > 0 ? ` • ${qtdCortesias} cortesia(s) (R$ 0,00)` : ''}`;
 
   return {
     valorTotal,
@@ -243,6 +244,18 @@ export const calcularValoresReserva = (
 
 const ITENS_POR_PAGINA = 15;
 
+interface ItemFnrhEnriquecido {
+  cadastro: any;
+  cId: number;
+  reservaVinculada: Reserva | null;
+  valoresCalculados: ValoresCalculadosReserva;
+  prioridade: number;
+  jaPossuiReserva: boolean;
+  expirado: boolean;
+  temDados: boolean;
+  statusUpper: string;
+}
+
 export const PaginaFnrhAdmin: React.FC = () => {
   const {
     usuarioAtual,
@@ -255,108 +268,300 @@ export const PaginaFnrhAdmin: React.FC = () => {
     configuracoes,
   } = useHotel();
 
-  // Estados de dados
   const [cadastros, setCadastros] = useState<CadastroFnrh[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [erro, setErro] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Estados de filtros e paginação
   const [busca, setBusca] = useState<string>('');
   const [filtroStatus, setFiltroStatus] = useState<string>('TODOS');
   const [paginaAtual, setPaginaAtual] = useState<number>(1);
 
-  // Estados de Modais
   const [modalGerarAberto, setModalGerarAberto] = useState<boolean>(false);
   const [cadastroDetalhes, setCadastroDetalhes] = useState<CadastroFnrh | null>(null);
   const [cadastroSinal, setCadastroSinal] = useState<CadastroFnrh | null>(null);
   const [cadastroCancelar, setCadastroCancelar] = useState<CadastroFnrh | null>(null);
 
-  // Controle de carregamento e redirecionamento para o mapa de reservas
   const [redirecionandoReservaId, setRedirecionandoReservaId] = useState<number | null>(null);
-
-  // Controle de cópia rápida
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
+  const [tooltipAbertoId, setTooltipAbertoId] = useState<number | null>(null);
 
-  // IDs de reservas já vinculadas explicitamente a algum cadastro FNRH
-  const reservasJaVinculadasMap = useMemo(() => {
-    const mapa = new Map<number, number>(); // reservaid -> cadastroid
+  // Evita disparos duplicados do vínculo automático em background
+  const vinculosSincronizadosRef = useRef<Set<string>>(new Set());
+
+  const carregarDados = useCallback(async () => {
+    setCarregando(true);
+    setErro(null);
+    const res = await FnrhService.listarCadastrosFnrh();
+    setCarregando(false);
+    if (!res.sucesso) {
+      setErro(res.erro || 'Não foi possível carregar a lista de links FNRH.');
+    } else {
+      setCadastros(res.dados);
+      setCadastroDetalhes((prev) => {
+        if (!prev) return null;
+        const id = Number(getVal(prev, 'cadastroid', 'cadastroId'));
+        const atualizado = res.dados.find((c: any) => Number(getVal(c, 'cadastroid', 'cadastroId')) === id);
+        return atualizado ? { ...atualizado } : prev;
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    carregarDados();
+  }, [carregarDados]);
+
+  useEffect(() => {
+    const fecharAoClicarFora = (e: MouseEvent) => {
+      const alvo = e.target as HTMLElement;
+      if (!alvo.closest('[data-tooltip-pacote]')) {
+        setTooltipAbertoId(null);
+      }
+    };
+    document.addEventListener('click', fecharAoClicarFora);
+    return () => document.removeEventListener('click', fecharAoClicarFora);
+  }, []);
+
+  // Indexação O(1) de reservas, hóspedes e vínculos existentes
+  const {
+    reservasPorId,
+    reservasPorCadastroId,
+    reservasPorHospedeId,
+    hospedeIdPorCpf,
+    reservasJaVinculadasMap,
+  } = useMemo(() => {
+    const porId = new Map<number, any>();
+    const porCadId = new Map<number, any>();
+    const porHospId = new Map<number, any[]>();
+    const cpfMap = new Map<string, number>();
+    const vinculadasMap = new Map<number, number>();
+
     cadastros.forEach((c: any) => {
       const rId = Number(getVal(c, 'reservaid', 'reservaId') || 0);
       const cId = Number(getVal(c, 'cadastroid', 'cadastroId') || 0);
-      if (rId > 0 && cId > 0) {
-        mapa.set(rId, cId);
+      if (rId > 0 && cId > 0) vinculadasMap.set(rId, cId);
+    });
+
+    (hospedes || []).forEach((h: any) => {
+      const hId = Number(getVal(h, 'hospedeid', 'hospedeId') || 0);
+      const cpf = getVal(h, 'cpf', 'cpf');
+      if (hId > 0 && cpf) {
+        const limpo = String(cpf).replace(/\D/g, '');
+        if (limpo.length === 11) cpfMap.set(limpo, hId);
       }
     });
-    return mapa;
-  }, [cadastros]);
 
-  // Localiza a reserva vinculada SOMENTE se pertencer a este cadastro (mesmo reservaid ou mesmo hóspede + mesma data de entrada)
-  const obterReservaDoCadastro = (item: any): Reserva | null => {
-    const cId = Number(getVal(item, 'cadastroid', 'cadastroId') || 0);
-    const itemReservaId = Number(getVal(item, 'reservaid', 'reservaId') || 0);
-
-    // 1. Vínculo direto pelo reservaid gravado no cadastro
-    if (itemReservaId > 0) {
-      const r = reservas.find((res: any) => Number(getVal(res, 'reservaid', 'reservaId')) === itemReservaId);
-      if (r) return r;
-    }
-
-    const cEntrada = extrairDataIso(getVal(item, 'dataentrada', 'dataEntrada'));
-    if (!cEntrada) return null;
-
-    // Verifica se a reserva candidata já não pertence a OUTRO cadastro FNRH e se tem a mesma data de entrada
-    const reservaCorrespondeAoCadastro = (res: any): boolean => {
+    (reservas || []).forEach((res: any) => {
       const rId = Number(getVal(res, 'reservaid', 'reservaId') || 0);
       const rStatus = String(getVal(res, 'statusreserva', 'statusReserva') || '').toUpperCase();
-      if (rStatus === 'CANCELADA') return false;
+      if (rId > 0) porId.set(rId, res);
 
-      // Se esta reserva já está vinculada a outro cadastro FNRH diferente, não pode ser associada aqui
-      const donoCadastroId = reservasJaVinculadasMap.get(rId);
-      if (donoCadastroId && donoCadastroId !== cId) return false;
+      if (rStatus === 'CANCELADA') return;
 
-      // A reserva também pode trazer o cadastroid preenchido no banco
       const rCadId = Number(getVal(res, 'cadastroid', 'cadastroId') || 0);
-      if (rCadId > 0) {
-        return rCadId === cId;
+      if (rCadId > 0 && !porCadId.has(rCadId)) {
+        porCadId.set(rCadId, res);
       }
 
-      // Caso ainda não tenha vínculo explícito, exige que a data de entrada seja idêntica
-      const rEntrada = extrairDataIso(getVal(res, 'dataentrada', 'dataEntrada'));
-      return rEntrada === cEntrada;
+      const rHospId = Number(getVal(res, 'hospedeid', 'hospedeId') || 0);
+      if (rHospId > 0) {
+        const lista = porHospId.get(rHospId);
+        if (lista) lista.push(res);
+        else porHospId.set(rHospId, [res]);
+      }
+    });
+
+    return {
+      reservasPorId: porId,
+      reservasPorCadastroId: porCadId,
+      reservasPorHospedeId: porHospId,
+      hospedeIdPorCpf: cpfMap,
+      reservasJaVinculadasMap: vinculadasMap,
     };
+  }, [cadastros, reservas, hospedes]);
 
-    // 2. Busca por hospedeid + data de entrada correspondente
-    const itemHospedeId = Number(getVal(item, 'hospedeid', 'hospedeId') || 0);
-    if (itemHospedeId > 0) {
-      const r = reservas.find((res: any) => {
-        const rHospId = Number(getVal(res, 'hospedeid', 'hospedeId') || 0);
-        return rHospId === itemHospedeId && reservaCorrespondeAoCadastro(res);
-      });
-      if (r) return r;
-    }
+  // Pré-processa todos os cadastros em uma única passada O(N)
+  const { itensEnriquecidos, enrichedPorId, contadores } = useMemo(() => {
+    const agoraMs = Date.now();
+    const mapPorId = new Map<number, ItemFnrhEnriquecido>();
 
-    // 3. Busca por CPF + data de entrada correspondente
-    const itemCpf = getVal(item, 'cpf', 'cpf');
-    if (itemCpf) {
-      const cpfLimpo = String(itemCpf).replace(/\D/g, '');
-      if (cpfLimpo.length === 11) {
-        const hEncontrado = hospedes.find((h: any) => {
-          const hCpf = getVal(h, 'cpf', 'cpf');
-          return hCpf && String(hCpf).replace(/\D/g, '') === cpfLimpo;
-        });
-        if (hEncontrado) {
-          const hId = Number(getVal(hEncontrado, 'hospedeid', 'hospedeId') || 0);
-          const r = reservas.find((res: any) => {
-            const rHospId = Number(getVal(res, 'hospedeid', 'hospedeId') || 0);
-            return rHospId === hId && reservaCorrespondeAoCadastro(res);
-          });
-          if (r) return r;
+    let total = cadastros.length;
+    let aguardandoPreenchimento = 0;
+    let preenchidoAguardandoSinal = 0;
+    let liberadas = 0;
+    let reservasCriadas = 0;
+
+    const resolverReserva = (item: any, cId: number): Reserva | null => {
+      const itemReservaId = Number(getVal(item, 'reservaid', 'reservaId') || 0);
+      if (itemReservaId > 0) {
+        const r = reservasPorId.get(itemReservaId);
+        if (r) return r;
+      }
+
+      const cEntrada = extrairDataIso(getVal(item, 'dataentrada', 'dataEntrada'));
+      if (!cEntrada) return null;
+
+      // Verifica vínculo direto pelo cadastroid gravado na reserva
+      const porCad = reservasPorCadastroId.get(cId);
+      if (porCad) {
+        const rId = Number(getVal(porCad, 'reservaid', 'reservaId') || 0);
+        const dono = reservasJaVinculadasMap.get(rId);
+        if (!dono || dono === cId) return porCad;
+      }
+
+      const verificarListaHospede = (hId: number): Reserva | null => {
+        const candidatas = reservasPorHospedeId.get(hId);
+        if (!candidatas) return null;
+        for (const res of candidatas) {
+          const rId = Number(getVal(res, 'reservaid', 'reservaId') || 0);
+          const dono = reservasJaVinculadasMap.get(rId);
+          if (dono && dono !== cId) continue;
+
+          const rCadId = Number(getVal(res, 'cadastroid', 'cadastroId') || 0);
+          if (rCadId > 0) {
+            if (rCadId === cId) return res;
+            continue;
+          }
+
+          const rEntrada = extrairDataIso(getVal(res, 'dataentrada', 'dataEntrada'));
+          if (rEntrada === cEntrada) return res;
+        }
+        return null;
+      };
+
+      const itemHospedeId = Number(getVal(item, 'hospedeid', 'hospedeId') || 0);
+      if (itemHospedeId > 0) {
+        const r = verificarListaHospede(itemHospedeId);
+        if (r) return r;
+      }
+
+      const itemCpf = getVal(item, 'cpf', 'cpf');
+      if (itemCpf) {
+        const cpfLimpo = String(itemCpf).replace(/\D/g, '');
+        if (cpfLimpo.length === 11) {
+          const hId = hospedeIdPorCpf.get(cpfLimpo);
+          if (hId) {
+            const r = verificarListaHospede(hId);
+            if (r) return r;
+          }
         }
       }
-    }
-    return null;
-  };
+
+      return null;
+    };
+
+    const lista: ItemFnrhEnriquecido[] = cadastros.map((item: any) => {
+      const cId = Number(getVal(item, 'cadastroid', 'cadastroId') || 0);
+      const statusUpper = String(getVal(item, 'status', 'status') || '').toUpperCase();
+      const expiraEm = getVal(item, 'token_expira_em', 'tokenExpiraEm');
+      const expirado = Boolean(expiraEm && new Date(expiraEm).getTime() < agoraMs);
+      const nome = getVal(item, 'nomecompleto', 'nomeCompleto');
+      const cpf = getVal(item, 'cpf', 'cpf');
+      const decl = getVal(item, 'declaracao_aceita', 'declaracaoAceita');
+      const temDados = Boolean(nome && cpf && decl);
+
+      const reservaVinculada = resolverReserva(item, cId);
+      const resId = getVal(item, 'reservaid', 'reservaId');
+      const jaPossuiReserva = Boolean(
+        statusUpper === 'RESERVA_CRIADA' ||
+        statusUpper === 'CONCLUIDO' ||
+        statusUpper === 'CONCLUIDA' ||
+        statusUpper === 'RESERVADO' ||
+        resId ||
+        reservaVinculada
+      );
+
+      // Atualiza contadores
+      if (jaPossuiReserva) {
+        reservasCriadas++;
+      } else if (statusUpper === 'LIBERADA_PARA_RESERVA') {
+        liberadas++;
+      } else if (statusUpper === 'AGUARDANDO_PAGAMENTO') {
+        if (temDados) preenchidoAguardandoSinal++;
+        else if (!expirado) aguardandoPreenchimento++;
+      }
+
+      // Calcula prioridade de ordenação
+      let prioridade = 4;
+      if (
+        statusUpper === 'PENDENTE' ||
+        statusUpper === 'AGUARDANDO_PREENCHIMENTO' ||
+        (statusUpper === 'AGUARDANDO_PAGAMENTO' && !temDados && !jaPossuiReserva)
+      ) {
+        prioridade = 1;
+      } else if (
+        (statusUpper === 'AGUARDANDO_PAGAMENTO' && temDados && !jaPossuiReserva) ||
+        statusUpper === 'LIBERADA_PARA_RESERVA' ||
+        statusUpper === 'PREENCHIDO_AGUARDANDO_SINAL'
+      ) {
+        prioridade = 2;
+      } else if (jaPossuiReserva) {
+        prioridade = 3;
+      }
+
+      const valoresCalculados = calcularValoresReserva(item, pacotes, quartos, configuracoes);
+
+      const enriquecido: ItemFnrhEnriquecido = {
+        cadastro: item,
+        cId,
+        reservaVinculada,
+        valoresCalculados,
+        prioridade,
+        jaPossuiReserva,
+        expirado,
+        temDados,
+        statusUpper,
+      };
+
+      mapPorId.set(cId, enriquecido);
+      return enriquecido;
+    });
+
+    return {
+      itensEnriquecidos: lista,
+      enrichedPorId: mapPorId,
+      contadores: {
+        total,
+        aguardandoPreenchimento,
+        preenchidoAguardandoSinal,
+        liberadas,
+        reservasCriadas,
+      },
+    };
+  }, [
+    cadastros,
+    reservasPorId,
+    reservasPorCadastroId,
+    reservasPorHospedeId,
+    hospedeIdPorCpf,
+    reservasJaVinculadasMap,
+    pacotes,
+    quartos,
+    configuracoes,
+  ]);
+
+  // Sincroniza em background com trava anti-duplicidade
+  useEffect(() => {
+    if (!itensEnriquecidos.length) return;
+
+    itensEnriquecidos.forEach(async ({ cadastro, cId, reservaVinculada, statusUpper }) => {
+      if (!reservaVinculada) return;
+      const cResId = Number(getVal(cadastro, 'reservaid', 'reservaId') || 0);
+      const rId = Number(getVal(reservaVinculada, 'reservaid', 'reservaId') || 0);
+      if (statusUpper === 'RESERVA_CRIADA' && cResId > 0) return;
+
+      const chave = `${cId}_${rId}`;
+      if (vinculosSincronizadosRef.current.has(chave)) return;
+      vinculosSincronizadosRef.current.add(chave);
+
+      await FnrhService.vincularReservaAoCadastroFnrh({
+        cadastroid: cId,
+        hospedeid: Number(getVal(cadastro, 'hospedeid', 'hospedeId') || getVal(reservaVinculada, 'hospedeid', 'hospedeId')),
+        reservaid: rId,
+        usuarioId: usuarioAtual?.usuarioid,
+      });
+    });
+  }, [itensEnriquecidos, usuarioAtual?.usuarioid]);
 
   const handleIrParaReserva = async (cadastro: any) => {
     const cId = Number(getVal(cadastro, 'cadastroid', 'cadastroId'));
@@ -391,7 +596,10 @@ export const PaginaFnrhAdmin: React.FC = () => {
         });
       }
 
-      const valoresCalculados = calcularValoresReserva(cadastro, pacotes, quartos, configuracoes);
+      const valoresCalculados =
+        enrichedPorId.get(cId)?.valoresCalculados ||
+        calcularValoresReserva(cadastro, pacotes, quartos, configuracoes);
+
       const dataCriacaoFnrh =
         extrairDataIso(
           getVal(cadastro, 'datainclusao', 'dataInclusao') ||
@@ -428,56 +636,21 @@ export const PaginaFnrhAdmin: React.FC = () => {
         );
       }
 
-      await recarregarDados();
+      // Atualização silenciosa em segundo plano para não bloquear a navegação
+      recarregarDados(true);
       navegarPara('mapa-reservas');
     } catch (e) {
-      console.warn('Erro ao sincronizar dados antes de ir ao mapa:', e);
+      console.warn('Erro ao preparar reserva para o mapa:', e);
       navegarPara('mapa-reservas');
     } finally {
       setRedirecionandoReservaId(null);
     }
   };
 
-  const carregarDados = async () => {
-    setCarregando(true);
-    setErro(null);
-    const res = await FnrhService.listarCadastrosFnrh();
-    setCarregando(false);
-    if (!res.sucesso) {
-      setErro(res.erro || 'Não foi possível carregar a lista de links FNRH.');
-    } else {
-      setCadastros(res.dados);
-      setCadastroDetalhes((prev) => {
-        if (!prev) return null;
-        const id = Number(getVal(prev, 'cadastroid', 'cadastroId'));
-        const atualizado = res.dados.find((c: any) => Number(getVal(c, 'cadastroid', 'cadastroId')) === id);
-        return atualizado ? { ...atualizado } : prev;
-      });
-    }
-  };
-
-  useEffect(() => {
-    carregarDados();
-  }, []);
-
   const exibirFeedback = (msg: string) => {
     setFeedback(msg);
     setTimeout(() => setFeedback(null), 4000);
   };
-
-  // Controle do card de detalhes do pacote aberto por clique
-  const [tooltipAbertoId, setTooltipAbertoId] = useState<number | null>(null);
-
-  useEffect(() => {
-    const fecharAoClicarFora = (e: MouseEvent) => {
-      const alvo = e.target as HTMLElement;
-      if (!alvo.closest('[data-tooltip-pacote]')) {
-        setTooltipAbertoId(null);
-      }
-    };
-    document.addEventListener('click', fecharAoClicarFora);
-    return () => document.removeEventListener('click', fecharAoClicarFora);
-  }, []);
 
   const handleCopiarLink = async (cadastro: any) => {
     const token = getVal(cadastro, 'token_acesso', 'tokenAcesso') || '';
@@ -536,179 +709,58 @@ Qualquer dúvida, estamos à disposição!`;
     }
   };
 
-  // Sincroniza em background apenas quando a reserva corresponde exatamente ao período deste cadastro
-  useEffect(() => {
-    if (!cadastros.length || !reservas.length) return;
-
-    cadastros.forEach(async (c: any) => {
-      const cStatus = String(getVal(c, 'status', 'status') || '').toUpperCase();
-      const cResId = Number(getVal(c, 'reservaid', 'reservaId') || 0);
-      if (cStatus === 'RESERVA_CRIADA' && cResId > 0) return;
-
-      const r: any = obterReservaDoCadastro(c);
-      if (r && (cStatus !== 'RESERVA_CRIADA' || !cResId)) {
-        await FnrhService.vincularReservaAoCadastroFnrh({
-          cadastroid: Number(getVal(c, 'cadastroid', 'cadastroId')),
-          hospedeid: Number(getVal(c, 'hospedeid', 'hospedeId') || getVal(r, 'hospedeid', 'hospedeId')),
-          reservaid: Number(getVal(r, 'reservaid', 'reservaId')),
-          usuarioId: usuarioAtual?.usuarioid,
-        });
-      }
-    });
-  }, [cadastros, reservas]);
-
-  // Contadores para os Cards de Métricas
-  const contadores = useMemo(() => {
-    let total = cadastros.length;
-    let aguardandoPreenchimento = 0;
-    let preenchidoAguardandoSinal = 0;
-    let liberadas = 0;
-    let reservasCriadas = 0;
-
-    cadastros.forEach((c: any) => {
-      const r = obterReservaDoCadastro(c);
-      const statusUpper = String(getVal(c, 'status', 'status') || '').toUpperCase();
-      const resId = getVal(c, 'reservaid', 'reservaId');
-      const jaReserva = statusUpper === 'RESERVA_CRIADA' || Boolean(resId) || Boolean(r);
-      const expiraEm = getVal(c, 'token_expira_em', 'tokenExpiraEm');
-      const expirado = Boolean(expiraEm && new Date(expiraEm) < new Date());
-      const nome = getVal(c, 'nomecompleto', 'nomeCompleto');
-      const cpf = getVal(c, 'cpf', 'cpf');
-      const decl = getVal(c, 'declaracao_aceita', 'declaracaoAceita');
-      const temDados = Boolean(nome && cpf && decl);
-
-      if (jaReserva) {
-        reservasCriadas++;
-      } else if (statusUpper === 'LIBERADA_PARA_RESERVA') {
-        liberadas++;
-      } else if (statusUpper === 'AGUARDANDO_PAGAMENTO') {
-        if (temDados) {
-          preenchidoAguardandoSinal++;
-        } else if (!expirado) {
-          aguardandoPreenchimento++;
-        }
-      }
-    });
-
-    return { total, aguardandoPreenchimento, preenchidoAguardandoSinal, liberadas, reservasCriadas };
-  }, [cadastros, reservas, hospedes, reservasJaVinculadasMap]);
-
-  const obterPrioridadeStatus = (c: any): number => {
-    const statusUpper = String(getVal(c, 'status', 'status') || '').toUpperCase();
-    const r = obterReservaDoCadastro(c);
-    const resId = getVal(c, 'reservaid', 'reservaId');
-    const jaReserva =
-      statusUpper === 'RESERVA_CRIADA' ||
-      statusUpper === 'CONCLUIDO' ||
-      statusUpper === 'CONCLUIDA' ||
-      statusUpper === 'RESERVADO' ||
-      Boolean(resId) ||
-      Boolean(r);
-
-    const nome = getVal(c, 'nomecompleto', 'nomeCompleto');
-    const cpf = getVal(c, 'cpf', 'cpf');
-    const decl = getVal(c, 'declaracao_aceita', 'declaracaoAceita');
-    const temDados = Boolean(nome && cpf && decl);
-
-    if (
-      statusUpper === 'PENDENTE' ||
-      statusUpper === 'AGUARDANDO_PREENCHIMENTO' ||
-      (statusUpper === 'AGUARDANDO_PAGAMENTO' && !temDados && !jaReserva)
-    ) {
-      return 1;
-    }
-
-    if (
-      (statusUpper === 'AGUARDANDO_PAGAMENTO' && temDados && !jaReserva) ||
-      statusUpper === 'LIBERADA_PARA_RESERVA' ||
-      statusUpper === 'PREENCHIDO_AGUARDANDO_SINAL'
-    ) {
-      return 2;
-    }
-
-    if (
-      jaReserva ||
-      statusUpper === 'CONCLUIDO' ||
-      statusUpper === 'CONCLUIDA' ||
-      statusUpper === 'RESERVADO' ||
-      statusUpper === 'RESERVA_CRIADA'
-    ) {
-      return 3;
-    }
-
-    return 4;
-  };
-
-  const compararPorPrioridade = (a: any, b: any): number => {
-    const prioA = obterPrioridadeStatus(a);
-    const prioB = obterPrioridadeStatus(b);
-
-    if (prioA !== prioB) {
-      return prioA - prioB;
-    }
-
-    const idA = Number(getVal(a, 'cadastroid', 'cadastroId') || 0);
-    const idB = Number(getVal(b, 'cadastroid', 'cadastroId') || 0);
-    return idB - idA;
-  };
-
   const cadastrosFiltrados = useMemo(() => {
-    const filtrados = cadastros.filter((c: any) => {
-      const nome = getVal(c, 'nomecompleto', 'nomeCompleto');
-      const cpf = getVal(c, 'cpf', 'cpf');
-      const tel = getVal(c, 'telefone', 'telefone');
-      const token = getVal(c, 'token_acesso', 'tokenAcesso');
-      const cId = String(getVal(c, 'cadastroid', 'cadastroId') || '');
+    const termo = busca.trim().toLowerCase();
+    const termoNumeros = busca.replace(/\D/g, '');
 
-      if (busca.trim()) {
-        const termo = busca.toLowerCase();
-        const termoNumeros = busca.replace(/\D/g, '');
-        const coincideNome = nome?.toLowerCase().includes(termo);
-        const coincideCpf = Boolean(
-          cpf?.toLowerCase().includes(termo) ||
-          (termoNumeros && cpf?.replace(/\D/g, '').includes(termoNumeros))
-        );
-        const coincideTel = Boolean(
-          tel?.includes(termo) ||
-          (termoNumeros && tel?.replace(/\D/g, '').includes(termoNumeros))
-        );
-        const coincideToken = token?.toLowerCase().includes(termo);
-        const coincideId = cId === termo;
-        if (!coincideNome && !coincideCpf && !coincideTel && !coincideToken && !coincideId) {
-          return false;
+    return itensEnriquecidos
+      .filter((entry) => {
+        const { cadastro: c, cId, jaPossuiReserva, expirado, temDados, statusUpper } = entry;
+
+        if (termo) {
+          const nome = getVal(c, 'nomecompleto', 'nomeCompleto');
+          const cpf = getVal(c, 'cpf', 'cpf');
+          const tel = getVal(c, 'telefone', 'telefone');
+          const token = getVal(c, 'token_acesso', 'tokenAcesso');
+
+          const coincideNome = nome?.toLowerCase().includes(termo);
+          const coincideCpf = Boolean(
+            cpf?.toLowerCase().includes(termo) ||
+            (termoNumeros && cpf?.replace(/\D/g, '').includes(termoNumeros))
+          );
+          const coincideTel = Boolean(
+            tel?.includes(termo) || (termoNumeros && tel?.replace(/\D/g, '').includes(termoNumeros))
+          );
+          const coincideToken = token?.toLowerCase().includes(termo);
+          const coincideId = String(cId) === termo;
+          if (!coincideNome && !coincideCpf && !coincideTel && !coincideToken && !coincideId) {
+            return false;
+          }
         }
-      }
 
-      const expiraEm = getVal(c, 'token_expira_em', 'tokenExpiraEm');
-      const expirado = Boolean(expiraEm && new Date(expiraEm) < new Date());
-      const decl = getVal(c, 'declaracao_aceita', 'declaracaoAceita');
-      const temDados = Boolean(nome && cpf && decl);
-      const r = obterReservaDoCadastro(c);
-      const resId = getVal(c, 'reservaid', 'reservaId');
-      const statusUpper = String(getVal(c, 'status', 'status') || '').toUpperCase();
-      const jaReserva = statusUpper === 'RESERVA_CRIADA' || Boolean(resId) || Boolean(r);
+        if (filtroStatus === 'AGUARDANDO_PREENCHIMENTO') {
+          return statusUpper === 'AGUARDANDO_PAGAMENTO' && !temDados && !expirado && !jaPossuiReserva;
+        }
+        if (filtroStatus === 'PREENCHIDO_AGUARDANDO_SINAL') {
+          return statusUpper === 'AGUARDANDO_PAGAMENTO' && temDados && !jaPossuiReserva;
+        }
+        if (filtroStatus === 'LIBERADA_PARA_RESERVA') {
+          return statusUpper === 'LIBERADA_PARA_RESERVA' && !jaPossuiReserva;
+        }
+        if (filtroStatus === 'RESERVA_CRIADA') {
+          return jaPossuiReserva;
+        }
+        if (filtroStatus === 'CANCELADA_EXPIRADA') {
+          return (statusUpper === 'CANCELADA' || (expirado && statusUpper === 'AGUARDANDO_PAGAMENTO')) && !jaPossuiReserva;
+        }
 
-      if (filtroStatus === 'AGUARDANDO_PREENCHIMENTO') {
-        return statusUpper === 'AGUARDANDO_PAGAMENTO' && !temDados && !expirado && !jaReserva;
-      }
-      if (filtroStatus === 'PREENCHIDO_AGUARDANDO_SINAL') {
-        return statusUpper === 'AGUARDANDO_PAGAMENTO' && temDados && !jaReserva;
-      }
-      if (filtroStatus === 'LIBERADA_PARA_RESERVA') {
-        return statusUpper === 'LIBERADA_PARA_RESERVA' && !jaReserva;
-      }
-      if (filtroStatus === 'RESERVA_CRIADA') {
-        return jaReserva;
-      }
-      if (filtroStatus === 'CANCELADA_EXPIRADA') {
-        return (statusUpper === 'CANCELADA' || (expirado && statusUpper === 'AGUARDANDO_PAGAMENTO')) && !jaReserva;
-      }
-
-      return true;
-    });
-
-    return filtrados.sort(compararPorPrioridade);
-  }, [cadastros, busca, filtroStatus, reservas, hospedes, reservasJaVinculadasMap]);
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.prioridade !== b.prioridade) return a.prioridade - b.prioridade;
+        return b.cId - a.cId;
+      });
+  }, [itensEnriquecidos, busca, filtroStatus]);
 
   const totalPaginas = Math.max(1, Math.ceil(cadastrosFiltrados.length / ITENS_POR_PAGINA));
 
@@ -727,20 +779,16 @@ Qualquer dúvida, estamos à disposição!`;
     return cadastrosFiltrados.slice(inicio, inicio + ITENS_POR_PAGINA);
   }, [cadastrosFiltrados, paginaAtual]);
 
-  const renderizarStatusBadge = (c: any) => {
-    const expiraEm = getVal(c, 'token_expira_em', 'tokenExpiraEm');
-    const statusUpper = String(getVal(c, 'status', 'status') || '').toUpperCase();
-    const expirado = Boolean(expiraEm && new Date(expiraEm) < new Date() && statusUpper === 'AGUARDANDO_PAGAMENTO');
-    const nome = getVal(c, 'nomecompleto', 'nomeCompleto');
-    const cpf = getVal(c, 'cpf', 'cpf');
-    const decl = getVal(c, 'declaracao_aceita', 'declaracaoAceita');
-    const preenchido = Boolean(nome && cpf && decl);
-    const r: any = obterReservaDoCadastro(c);
+  const renderizarStatusBadge = (entry: ItemFnrhEnriquecido) => {
+    const { cadastro: c, reservaVinculada, jaPossuiReserva, expirado, temDados, statusUpper } = entry;
     const resId = getVal(c, 'reservaid', 'reservaId');
-    const jaReserva = statusUpper === 'RESERVA_CRIADA' || Boolean(resId) || Boolean(r);
     const numReserva =
-      getVal(r, 'codigo', 'codigo') ||
-      (resId ? `#${resId}` : getVal(r, 'reservaid', 'reservaId') ? `#${getVal(r, 'reservaid', 'reservaId')}` : '');
+      getVal(reservaVinculada, 'codigo', 'codigo') ||
+      (resId
+        ? `#${resId}`
+        : getVal(reservaVinculada, 'reservaid', 'reservaId')
+          ? `#${getVal(reservaVinculada, 'reservaid', 'reservaId')}`
+          : '');
 
     if (statusUpper === 'CANCELADA') {
       return (
@@ -750,7 +798,7 @@ Qualquer dúvida, estamos à disposição!`;
         </span>
       );
     }
-    if (jaReserva) {
+    if (jaPossuiReserva) {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300">
           <CheckCircle2 className="w-3 h-3" />
@@ -766,7 +814,7 @@ Qualquer dúvida, estamos à disposição!`;
         </span>
       );
     }
-    if (expirado) {
+    if (expirado && statusUpper === 'AGUARDANDO_PAGAMENTO') {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-300">
           <Clock className="w-3 h-3" />
@@ -774,7 +822,7 @@ Qualquer dúvida, estamos à disposição!`;
         </span>
       );
     }
-    if (preenchido) {
+    if (temDados) {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-full bg-amber-50 text-amber-800 border border-amber-300">
           <Clock className="w-3 h-3 text-amber-600" />
@@ -789,6 +837,14 @@ Qualquer dúvida, estamos à disposição!`;
       </span>
     );
   };
+
+  const detalheEnriquecido = cadastroDetalhes
+    ? enrichedPorId.get(Number(getVal(cadastroDetalhes, 'cadastroid', 'cadastroId')))
+    : null;
+
+  const sinalEnriquecido = cadastroSinal
+    ? enrichedPorId.get(Number(getVal(cadastroSinal, 'cadastroid', 'cadastroId')))
+    : null;
 
   return (
     <div className="space-y-6">
@@ -888,8 +944,8 @@ Qualquer dúvida, estamos à disposição!`;
             <button
               onClick={() => setFiltroStatus('TODOS')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${filtroStatus === 'TODOS'
-                ? 'bg-[#053d1e] text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-[#053d1e] text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
             >
               Todos
@@ -897,8 +953,8 @@ Qualquer dúvida, estamos à disposição!`;
             <button
               onClick={() => setFiltroStatus('AGUARDANDO_PREENCHIMENTO')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${filtroStatus === 'AGUARDANDO_PREENCHIMENTO'
-                ? 'bg-orange-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-orange-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
             >
               Aguardando Preenchimento
@@ -906,8 +962,8 @@ Qualquer dúvida, estamos à disposição!`;
             <button
               onClick={() => setFiltroStatus('PREENCHIDO_AGUARDANDO_SINAL')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${filtroStatus === 'PREENCHIDO_AGUARDANDO_SINAL'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
             >
               Aguardando Sinal
@@ -915,8 +971,8 @@ Qualquer dúvida, estamos à disposição!`;
             <button
               onClick={() => setFiltroStatus('LIBERADA_PARA_RESERVA')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${filtroStatus === 'LIBERADA_PARA_RESERVA'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
             >
               Liberadas
@@ -924,8 +980,8 @@ Qualquer dúvida, estamos à disposição!`;
             <button
               onClick={() => setFiltroStatus('RESERVA_CRIADA')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${filtroStatus === 'RESERVA_CRIADA'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
             >
               Reserva Criada
@@ -974,27 +1030,30 @@ Qualquer dúvida, estamos à disposição!`;
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {cadastrosPaginados.map((item: any) => {
-                    const cId = Number(getVal(item, 'cadastroid', 'cadastroId'));
+                  {cadastrosPaginados.map((entry) => {
+                    const {
+                      cadastro: item,
+                      cId,
+                      reservaVinculada,
+                      valoresCalculados,
+                      jaPossuiReserva,
+                      statusUpper,
+                    } = entry;
+
                     const expiraEm = getVal(item, 'token_expira_em', 'tokenExpiraEm');
                     const diasRestantes = expiraEm
                       ? Math.ceil((new Date(expiraEm).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
                       : 0;
 
-                    const reservaVinculada: any = obterReservaDoCadastro(item);
-                    const statusUpper = String(getVal(item, 'status', 'status') || '').toUpperCase();
                     const itemResId = getVal(item, 'reservaid', 'reservaId');
-                    const jaPossuiReserva = Boolean(
-                      statusUpper === 'RESERVA_CRIADA' ||
-                      itemResId ||
-                      reservaVinculada
-                    );
-
                     const codigoOuIdReserva =
                       getVal(reservaVinculada, 'codigo', 'codigo') ||
-                      (itemResId ? `#${itemResId}` : getVal(reservaVinculada, 'reservaid', 'reservaId') ? `#${getVal(reservaVinculada, 'reservaid', 'reservaId')}` : '');
+                      (itemResId
+                        ? `#${itemResId}`
+                        : getVal(reservaVinculada, 'reservaid', 'reservaId')
+                          ? `#${getVal(reservaVinculada, 'reservaid', 'reservaId')}`
+                          : '');
 
-                    const valoresCalculados = calcularValoresReserva(item, pacotes, quartos, configuracoes);
                     const dEntrada = getVal(item, 'dataentrada', 'dataEntrada');
                     const dSaida = getVal(item, 'datasaida', 'dataSaida');
                     const listaAcomp = getVal(item, 'acompanhantes', 'acompanhantes') || [];
@@ -1006,10 +1065,7 @@ Qualquer dúvida, estamos à disposição!`;
                     const dataInclusao = getVal(item, 'datainclusao', 'dataInclusao');
 
                     return (
-                      <tr
-                        key={cId}
-                        className="hover:bg-slate-50/70 transition-colors group"
-                      >
+                      <tr key={cId} className="hover:bg-slate-50/70 transition-colors group">
                         {/* ID e Link */}
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
@@ -1019,8 +1075,8 @@ Qualquer dúvida, estamos à disposição!`;
                               onClick={() => handleCopiarLink(item)}
                               title="Copiar Link Seguro"
                               className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${copiadoId === cId
-                                ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                                  ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
                                 }`}
                             >
                               {copiadoId === cId ? (
@@ -1108,7 +1164,7 @@ Qualquer dúvida, estamos à disposição!`;
                           )}
                         </td>
 
-                        {/* Total Previsto com Abertura por Clique */}
+                        {/* Total Previsto */}
                         <td className="py-3 px-4 whitespace-nowrap">
                           <div className="relative inline-flex items-center" data-tooltip-pacote>
                             <button
@@ -1164,12 +1220,11 @@ Qualquer dúvida, estamos à disposição!`;
                         </td>
 
                         {/* Status */}
-                        <td className="py-3 px-4">{renderizarStatusBadge(item)}</td>
+                        <td className="py-3 px-4">{renderizarStatusBadge(entry)}</td>
 
                         {/* Ações */}
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            {/* Editar / Ver Ficha */}
                             <button
                               type="button"
                               onClick={() => setCadastroDetalhes(item)}
@@ -1193,7 +1248,6 @@ Qualquer dúvida, estamos à disposição!`;
                               )}
                             </button>
 
-                            {/* Confirmar Sinal */}
                             {statusUpper === 'AGUARDANDO_PAGAMENTO' && (
                               <button
                                 type="button"
@@ -1206,7 +1260,6 @@ Qualquer dúvida, estamos à disposição!`;
                               </button>
                             )}
 
-                            {/* Botão Criar Reserva */}
                             {jaPossuiReserva ? (
                               <button
                                 type="button"
@@ -1239,7 +1292,6 @@ Qualquer dúvida, estamos à disposição!`;
                               </button>
                             ) : null}
 
-                            {/* Excluir / Cancelar Link */}
                             {statusUpper !== 'CANCELADA' && !jaPossuiReserva && (
                               <button
                                 type="button"
@@ -1311,17 +1363,9 @@ Qualquer dúvida, estamos à disposição!`;
       <ModalDetalhesFnrh
         aberto={Boolean(cadastroDetalhes)}
         cadastro={cadastroDetalhes}
-        reservaVinculada={cadastroDetalhes ? obterReservaDoCadastro(cadastroDetalhes) : null}
-        valorTotalSugerido={
-          cadastroDetalhes
-            ? calcularValoresReserva(cadastroDetalhes, pacotes, quartos, configuracoes).valorTotal
-            : undefined
-        }
-        pacoteSugerido={
-          cadastroDetalhes
-            ? calcularValoresReserva(cadastroDetalhes, pacotes, quartos, configuracoes).pacote
-            : null
-        }
+        reservaVinculada={detalheEnriquecido?.reservaVinculada || null}
+        valorTotalSugerido={detalheEnriquecido?.valoresCalculados.valorTotal}
+        pacoteSugerido={detalheEnriquecido?.valoresCalculados.pacote || null}
         onFechar={() => setCadastroDetalhes(null)}
         onConfirmarSinal={(c) => {
           setCadastroDetalhes(null);
@@ -1343,16 +1387,8 @@ Qualquer dúvida, estamos à disposição!`;
       <ModalConfirmarSinalFnrh
         aberto={Boolean(cadastroSinal)}
         cadastro={cadastroSinal}
-        valorTotalSugerido={
-          cadastroSinal
-            ? calcularValoresReserva(cadastroSinal, pacotes, quartos, configuracoes).valorTotal
-            : undefined
-        }
-        pacoteSugerido={
-          cadastroSinal
-            ? calcularValoresReserva(cadastroSinal, pacotes, quartos, configuracoes).pacote
-            : null
-        }
+        valorTotalSugerido={sinalEnriquecido?.valoresCalculados.valorTotal}
+        pacoteSugerido={sinalEnriquecido?.valoresCalculados.pacote || null}
         onFechar={() => setCadastroSinal(null)}
         onSucesso={(msg) => {
           exibirFeedback(msg);
@@ -1369,8 +1405,8 @@ Qualquer dúvida, estamos à disposição!`;
           'cadastroid',
           'cadastroId'
         )}${getVal(cadastroCancelar, 'nomecompleto', 'nomeCompleto')
-          ? ` (${getVal(cadastroCancelar, 'nomecompleto', 'nomeCompleto')})`
-          : ''
+            ? ` (${getVal(cadastroCancelar, 'nomecompleto', 'nomeCompleto')})`
+            : ''
           }? O cliente não poderá mais enviar dados através deste link.`}
         tipo="perigo"
         textoConfirmar="Sim, Excluir Link"

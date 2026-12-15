@@ -34,7 +34,6 @@ import {
 
 const TAXA_CARTAO_PARCELADO = 65.0; // Taxa de máquina para 2x ou 3x
 
-// Helper universal para ler propriedades camelCase (.NET) e lowercase (Supabase)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -45,7 +44,6 @@ const extrairDataIso = (valor: any): string => {
   return String(valor).slice(0, 10);
 };
 
-// Obtém a data local atual (YYYY-MM-DD) sem deslocamento de UTC
 const obterDataHojeLocal = (): string => {
   const agora = new Date();
   const ano = agora.getFullYear();
@@ -76,46 +74,38 @@ export const PaginaCheckout: React.FC = () => {
     hospedes,
     quartos,
     criarConsumoExtra,
-    dataSistema,
     realizarCheckout,
     recarregarDados,
     usuarioAtual,
   } = useHotel();
 
-  // Estados principais
   const [busca, setBusca] = useState<string>('');
   const [reservaSelecionada, setReservaSelecionada] = useState<any | null>(null);
   const [observacoesCheckout, setObservacoesCheckout] = useState<string>('');
-
-  // Estado para capturar e enviar o momento exato do Check-out
   const [checkoutRealizadoEm, setCheckoutRealizadoEm] = useState<string>(obterDataHoraAtualLocal());
 
-  // Atualiza a data/hora local toda vez que o atendente seleciona uma reserva diferente
   useEffect(() => {
     if (reservaSelecionada) {
       setCheckoutRealizadoEm(obterDataHoraAtualLocal());
     }
   }, [reservaSelecionada]);
+
   const [feedbackErro, setFeedbackErro] = useState<string | null>(null);
   const [feedbackSucesso, setFeedbackSucesso] = useState<string | null>(null);
 
-  // Estados do modal de consumos extras
   const [modalConsumoAberta, setModalConsumoAberta] = useState(false);
   const [produtoSelecionadoId, setProdutoSelecionadoId] = useState('');
   const [quantidadeConsumo, setQuantidadeConsumo] = useState(1);
   const [salvandoConsumo, setSalvandoConsumo] = useState(false);
   const [consumosPendentes, setConsumosPendentes] = useState<ConsumoPendente[]>([]);
 
-  // Linhas dinâmicas de pagamento
   const [linhasPagamento, setLinhasPagamento] = useState<LinhaPagamento[]>([]);
 
-  // Modal de Divisão em Pessoas (Flexível)
   const [modalDividirAberta, setModalDividirAberta] = useState(false);
   const [tipoAlvoDivisao, setTipoAlvoDivisao] = useState<'TUDO' | 'HOSPEDAGEM' | 'CONSUMOS'>('TUDO');
   const [qtdPessoasDivisao, setQtdPessoasDivisao] = useState(2);
   const [modalContaZeradaAberta, setModalContaZeradaAberta] = useState(false);
 
-  // Estado de Processamento e Comprovante
   const [processandoCheckout, setProcessandoCheckout] = useState(false);
   const [comprovanteCheckout, setComprovanteCheckout] = useState<{
     reserva: any;
@@ -127,63 +117,106 @@ export const PaginaCheckout: React.FC = () => {
     observacoesCheckout?: string;
   } | null>(null);
 
-  // Data do sistema ou data local corrigida
   const dataHojeStr = obterDataHojeLocal();
 
-  // Normalização de reservas para garantir dados preenchidos
-  const reservasNormalizadas = useMemo(() => {
-    return reservas.map((r: any) => {
-      const hospedeId = Number(getVal(r, 'hospedeid', 'hospedeId'));
-      const quartoId = Number(getVal(r, 'quartoid', 'quartoId'));
-      const hospedeObj = hospedes?.find((h: any) => Number(getVal(h, 'hospedeid', 'hospedeId')) === hospedeId);
-      const quartoObj = quartos?.find((q: any) => Number(getVal(q, 'quartoid', 'quartoId')) === quartoId);
-
-      const nomeHospede =
-        getVal(r, 'hospedenome', 'hospedeNome') ||
-        hospedeObj?.nomecompleto ||
-        `Hóspede #${hospedeId}`;
-
-      const numQuarto =
-        getVal(r, 'quartonumero', 'quartoNumero') ||
-        quartoObj?.numero ||
-        quartoObj?.codigoidentificador ||
-        '';
-
-      const codQuarto =
-        getVal(r, 'quartocodigo', 'quartoCodigo') ||
-        quartoObj?.codigoidentificador ||
-        quartoObj?.numero ||
-        '';
-
-      const catQuarto =
-        getVal(r, 'quartocategoria', 'quartoCategoria') ||
-        quartoObj?.categoria ||
-        '';
-
-      return {
-        ...r,
-        reservaid: Number(getVal(r, 'reservaid', 'reservaId')),
-        codigo: getVal(r, 'codigo', 'codigo') || '',
-        dataentrada: extrairDataIso(getVal(r, 'dataentrada', 'dataEntrada')),
-        datasaida: extrairDataIso(getVal(r, 'datasaida', 'dataSaida')),
-        statusreserva: getVal(r, 'statusreserva', 'statusReserva') || '',
-        formapagamento: getVal(r, 'formapagamento', 'formaPagamento') || 'PIX',
-        valortotal: Number(getVal(r, 'valortotal', 'valorTotal') || 0),
-        valorpago: Number(getVal(r, 'valorpago', 'valorPago') || 0),
-        saldo: Number(getVal(r, 'saldo', 'saldo') || 0),
-        hospedenome: nomeHospede,
-        quartonumero: numQuarto,
-        quartocodigo: codQuarto,
-        quartocategoria: catQuarto,
-        observacoes_checkout: getVal(r, 'observacoes_checkout', 'observacoesCheckout') || '',
-      };
+  // Mapas O(1) para hóspedes, quartos e produtos
+  const hospedesMap = useMemo(() => {
+    const map = new Map<number, any>();
+    (hospedes || []).forEach((h: any) => {
+      map.set(Number(getVal(h, 'hospedeid', 'hospedeId')), h);
     });
-  }, [reservas, hospedes, quartos]);
+    return map;
+  }, [hospedes]);
 
-  // Hóspedes com estadia ativa
+  const quartosMap = useMemo(() => {
+    const map = new Map<number, any>();
+    (quartos || []).forEach((q: any) => {
+      map.set(Number(getVal(q, 'quartoid', 'quartoId')), q);
+    });
+    return map;
+  }, [quartos]);
+
+  const produtosMap = useMemo(() => {
+    const map = new Map<string, any>();
+    (produtos || []).forEach((p: any) => {
+      map.set(String(getVal(p, 'produtoid', 'produtoId')), p);
+    });
+    return map;
+  }, [produtos]);
+
+  // Agrupa consumos ativos por reservaid em uma única passada O(N)
+  const consumosPorReservaMap = useMemo(() => {
+    const map = new Map<number, any[]>();
+    (consumosExtras || []).forEach((c: any) => {
+      const cAtivo = getVal(c, 'ativo', 'ativo') !== false;
+      if (!cAtivo) return;
+      const rId = Number(getVal(c, 'reservaid', 'reservaId'));
+      const normalizado = {
+        ...c,
+        consumoid: Number(getVal(c, 'consumoid', 'consumoId')),
+        valortotal: Number(getVal(c, 'valortotal', 'valorTotal') || 0),
+        quantidade: Number(getVal(c, 'quantidade', 'quantidade') || 1),
+        produtoid: getVal(c, 'produtoid', 'produtoId'),
+        produtonome: getVal(c, 'produtonome', 'produtoNome') || c.descricao,
+      };
+      const lista = map.get(rId);
+      if (lista) lista.push(normalizado);
+      else map.set(rId, [normalizado]);
+    });
+    return map;
+  }, [consumosExtras]);
+
+  // Filtra apenas HOSPEDADO antes de normalizar e usa lookups O(1)
   const reservasHospedadas = useMemo(() => {
-    return reservasNormalizadas.filter((r: any) => r.statusreserva === 'HOSPEDADO');
-  }, [reservasNormalizadas]);
+    return (reservas || [])
+      .filter((r: any) => String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase() === 'HOSPEDADO')
+      .map((r: any) => {
+        const hospedeId = Number(getVal(r, 'hospedeid', 'hospedeId'));
+        const quartoId = Number(getVal(r, 'quartoid', 'quartoId'));
+        const hospedeObj = hospedesMap.get(hospedeId);
+        const quartoObj = quartosMap.get(quartoId);
+
+        const nomeHospede =
+          getVal(r, 'hospedenome', 'hospedeNome') ||
+          hospedeObj?.nomecompleto ||
+          `Hóspede #${hospedeId}`;
+
+        const numQuarto =
+          getVal(r, 'quartonumero', 'quartoNumero') ||
+          quartoObj?.numero ||
+          quartoObj?.codigoidentificador ||
+          '';
+
+        const codQuarto =
+          getVal(r, 'quartocodigo', 'quartoCodigo') ||
+          quartoObj?.codigoidentificador ||
+          quartoObj?.numero ||
+          '';
+
+        const catQuarto =
+          getVal(r, 'quartocategoria', 'quartoCategoria') ||
+          quartoObj?.categoria ||
+          '';
+
+        return {
+          ...r,
+          reservaid: Number(getVal(r, 'reservaid', 'reservaId')),
+          codigo: getVal(r, 'codigo', 'codigo') || '',
+          dataentrada: extrairDataIso(getVal(r, 'dataentrada', 'dataEntrada')),
+          datasaida: extrairDataIso(getVal(r, 'datasaida', 'dataSaida')),
+          statusreserva: 'HOSPEDADO',
+          formapagamento: getVal(r, 'formapagamento', 'formaPagamento') || 'PIX',
+          valortotal: Number(getVal(r, 'valortotal', 'valorTotal') || 0),
+          valorpago: Number(getVal(r, 'valorpago', 'valorPago') || 0),
+          saldo: Number(getVal(r, 'saldo', 'saldo') || 0),
+          hospedenome: nomeHospede,
+          quartonumero: numQuarto,
+          quartocodigo: codQuarto,
+          quartocategoria: catQuarto,
+          observacoes_checkout: getVal(r, 'observacoes_checkout', 'observacoesCheckout') || '',
+        };
+      });
+  }, [reservas, hospedesMap, quartosMap]);
 
   const reservasFiltradas = useMemo(() => {
     let lista = reservasHospedadas;
@@ -199,7 +232,6 @@ export const PaginaCheckout: React.FC = () => {
       });
     }
 
-    // Ordenação: primeiro os com saída hoje ou vencidos, depois por ordem cronológica de saída
     return [...lista].sort((a: any, b: any) => {
       const aPrioridade = a.datasaida <= dataHojeStr ? 0 : 1;
       const bPrioridade = b.datasaida <= dataHojeStr ? 0 : 1;
@@ -212,22 +244,8 @@ export const PaginaCheckout: React.FC = () => {
 
   const consumosDaReserva = useMemo(() => {
     if (!reservaSelecionada) return [];
-    return consumosExtras
-      .filter((consumo: any) => {
-        const cResId = Number(getVal(consumo, 'reservaid', 'reservaId'));
-        const rId = Number(reservaSelecionada.reservaid);
-        const cAtivo = getVal(consumo, 'ativo', 'ativo') !== false;
-        return cResId === rId && cAtivo;
-      })
-      .map((c: any) => ({
-        ...c,
-        consumoid: Number(getVal(c, 'consumoid', 'consumoId')),
-        valortotal: Number(getVal(c, 'valortotal', 'valorTotal') || 0),
-        quantidade: Number(getVal(c, 'quantidade', 'quantidade') || 1),
-        produtoid: getVal(c, 'produtoid', 'produtoId'),
-        produtonome: getVal(c, 'produtonome', 'produtoNome') || c.descricao,
-      }));
-  }, [reservaSelecionada, consumosExtras]);
+    return consumosPorReservaMap.get(Number(reservaSelecionada.reservaid)) || [];
+  }, [reservaSelecionada, consumosPorReservaMap]);
 
   const totalConsumosJaSalvos = useMemo(() => {
     return consumosDaReserva.reduce((total: number, consumo: any) => total + Number(consumo.valortotal || 0), 0);
@@ -235,16 +253,15 @@ export const PaginaCheckout: React.FC = () => {
 
   const totalConsumosPendentes = useMemo(() => {
     return consumosPendentes.reduce((total, consumo) => {
-      const produto = produtos.find((item: any) => String(getVal(item, 'produtoid', 'produtoId')) === consumo.produtoId);
+      const produto = produtosMap.get(consumo.produtoId);
       const preco = Number(getVal(produto, 'preco', 'preco') || 0);
       return total + preco * consumo.quantidade;
     }, 0);
-  }, [consumosPendentes, produtos]);
+  }, [consumosPendentes, produtosMap]);
 
   const totalConsumosDaConta = totalConsumosJaSalvos + totalConsumosPendentes;
   const saldoHospedagem = reservaSelecionada ? Number(reservaSelecionada.saldo || 0) : 0;
 
-  // Total das taxas de cartão parcelado (R$ 65,00 para cada linha em 2x ou 3x)
   const totalTaxasParcelamento = useMemo(() => {
     return linhasPagamento.reduce((acc, l) => {
       if (l.formaPagamento === 'CARTAO_CREDITO' && (l.parcelas === 2 || l.parcelas === 3)) {
@@ -254,13 +271,11 @@ export const PaginaCheckout: React.FC = () => {
     }, 0);
   }, [linhasPagamento]);
 
-  // Total a cobrar considerando Hospedagem + Consumos + Taxas de Parcelamento
   const totalAcobrar = useMemo(() => {
     if (!reservaSelecionada) return 0;
     return Number((saldoHospedagem + totalConsumosDaConta + totalTaxasParcelamento).toFixed(2));
   }, [reservaSelecionada, saldoHospedagem, totalConsumosDaConta, totalTaxasParcelamento]);
 
-  // Soma dos valores informados nas linhas de pagamento
   const totalInformado = useMemo(() => {
     return Number(
       linhasPagamento
@@ -275,12 +290,10 @@ export const PaginaCheckout: React.FC = () => {
     );
   }, [linhasPagamento]);
 
-  // Saldo restante devido
   const saldoRestante = useMemo(() => {
     return Number((totalAcobrar - totalInformado).toFixed(2));
   }, [totalAcobrar, totalInformado]);
 
-  // Ao selecionar uma reserva, inicializa com o cenário 1
   useEffect(() => {
     if (reservaSelecionada) {
       cenarioJuntarTudo(reservaSelecionada, totalConsumosDaConta);
@@ -508,7 +521,6 @@ export const PaginaCheckout: React.FC = () => {
 
       const agora = new Date().toISOString();
 
-      // Monta os pagamentos com a taxa de R$ 65 já incorporada caso parcelado
       const pagamentosParaSalvar = linhasPagamento
         .filter((l) => Number(l.valor) > 0)
         .map((l) => {
@@ -523,9 +535,10 @@ export const PaginaCheckout: React.FC = () => {
           };
         });
 
-      // Envia exatamente a data/hora local preenchida no input (ex: "2026-11-01T20:26:00")
       const dataHoraLocal = checkoutRealizadoEm
-        ? (checkoutRealizadoEm.length === 16 ? `${checkoutRealizadoEm}:00` : checkoutRealizadoEm)
+        ? checkoutRealizadoEm.length === 16
+          ? `${checkoutRealizadoEm}:00`
+          : checkoutRealizadoEm
         : obterDataHoraAtualLocal() + ':00';
 
       if (eLiquidacaoTotal) {
@@ -594,7 +607,6 @@ export const PaginaCheckout: React.FC = () => {
         const novoValorPago = Number((Number(reservaSelecionada.valorpago || 0) + totalInformado).toFixed(2));
         const novoSaldo = Number(Math.max(0, Number(reservaSelecionada.saldo || 0) - totalInformado).toFixed(2));
 
-        // IDENTIFICADORES E DADOS OBRIGATÓRIOS DO RESERVAPUTDTO DA API C#
         const idQuarto = Number(getVal(reservaSelecionada, 'quartoid', 'quartoId') || 0);
         const idHospede = Number(getVal(reservaSelecionada, 'hospedeid', 'hospedeId') || 0);
         const codReserva = String(getVal(reservaSelecionada, 'codigo', 'codigo') || `RES-${reservaSelecionada.reservaid}`).trim();
@@ -639,7 +651,7 @@ export const PaginaCheckout: React.FC = () => {
           setFeedbackSucesso(
             `Pagamento de ${formatarMoeda(totalInformado)} registrado! Saldo restante: ${formatarMoeda(novoSaldo)}`
           );
-          await recarregarDados();
+          await recarregarDados(true);
 
           const reservaAtualizada = {
             ...reservaSelecionada,
@@ -663,9 +675,7 @@ export const PaginaCheckout: React.FC = () => {
 
   // ================= MODAL DE CONSUMOS EXTRAS ================= //
 
-  const produtoSelecionado = produtos.find(
-    (produto: any) => String(getVal(produto, 'produtoid', 'produtoId')) === produtoSelecionadoId
-  );
+  const produtoSelecionado = produtoSelecionadoId ? produtosMap.get(produtoSelecionadoId) : undefined;
 
   const abrirModalConsumo = () => {
     setProdutoSelecionadoId('');
@@ -714,9 +724,7 @@ export const PaginaCheckout: React.FC = () => {
     let mensagemErro = '';
     try {
       for (const consumo of consumosPendentes) {
-        const produto = produtos.find(
-          (item: any) => String(getVal(item, 'produtoid', 'produtoId')) === consumo.produtoId
-        );
+        const produto = produtosMap.get(consumo.produtoId);
         if (!produto) {
           mensagemErro = `Produto não encontrado: ${consumo.produtoId}`;
           break;
@@ -833,8 +841,8 @@ export const PaginaCheckout: React.FC = () => {
                       setFeedbackErro(null);
                     }}
                     className={`bg-white border rounded-2xl p-4 transition-all cursor-pointer ${selecionado
-                      ? 'border-2 border-[#053d1e] bg-[#e6f4ea]/30 ring-2 ring-[#053d1e]/20 shadow-md'
-                      : 'border-[#c1c9bf] hover:border-[#053d1e] hover:shadow-xs'
+                        ? 'border-2 border-[#053d1e] bg-[#e6f4ea]/30 ring-2 ring-[#053d1e]/20 shadow-md'
+                        : 'border-[#c1c9bf] hover:border-[#053d1e] hover:shadow-xs'
                       }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#e1e3e4]">
@@ -911,7 +919,6 @@ export const PaginaCheckout: React.FC = () => {
                 </p>
               </div>
 
-              {/* Botão para lançar consumos extras */}
               <button
                 type="button"
                 onClick={abrirModalConsumo}
@@ -921,7 +928,6 @@ export const PaginaCheckout: React.FC = () => {
                 Adicionar Consumo Extra (Bar / Lojinha)
               </button>
 
-              {/* Lista dos consumos da conta */}
               {(consumosDaReserva.length > 0 || consumosPendentes.length > 0) && (
                 <div className="border border-[#c1c9bf] rounded-xl p-3 space-y-2 text-xs bg-white">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#717971] block">
@@ -936,9 +942,7 @@ export const PaginaCheckout: React.FC = () => {
                     </div>
                   ))}
                   {consumosPendentes.map((consumo, indice) => {
-                    const produto = produtos.find(
-                      (item: any) => String(getVal(item, 'produtoid', 'produtoId')) === consumo.produtoId
-                    );
+                    const produto = produtosMap.get(consumo.produtoId);
                     const preco = Number(getVal(produto, 'preco', 'preco') || 0);
                     return (
                       <div
@@ -969,7 +973,6 @@ export const PaginaCheckout: React.FC = () => {
                 </div>
               )}
 
-              {/* Demonstrativo Resumido */}
               <div className="border border-[#c1c9bf] rounded-xl p-3.5 space-y-2 text-xs bg-[#f8f9fa]">
                 <div className="flex justify-between text-[#414941]">
                   <span>Saldo da Hospedagem:</span>
@@ -995,7 +998,6 @@ export const PaginaCheckout: React.FC = () => {
                 </div>
               </div>
 
-              {/* Data e Horário Real do Check-out */}
               <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3 space-y-1.5 text-xs">
                 <label className="block text-[11px] font-bold text-[#053d1e] flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-[#053d1e]" />
@@ -1006,8 +1008,9 @@ export const PaginaCheckout: React.FC = () => {
                   value={checkoutRealizadoEm}
                   onChange={(e) => setCheckoutRealizadoEm(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs bg-white border border-emerald-300 rounded-lg outline-none focus:border-[#053d1e] font-bold text-[#053d1e]"
-                />               
+                />
               </div>
+
               {/* SELETORES DE CENÁRIO PRONTO */}
               <div className="space-y-2">
                 <span className="text-xs font-bold text-[#191c1d] flex items-center gap-1.5">
@@ -1047,14 +1050,16 @@ export const PaginaCheckout: React.FC = () => {
                 </div>
               </div>
 
-              {/* LISTA DINÂMICA DE PAGAMENTOS COM REGRA DE R$ 65 EM 2X E 3X */}
+              {/* LISTA DINÂMICA DE PAGAMENTOS */}
               <div className="space-y-3 border-t border-[#e1e3e4] pt-3">
                 {totalAcobrar <= 0.01 && (
                   <div className="p-3 bg-[#e6f4ea] border border-[#b8f0c2] rounded-xl flex items-center gap-2.5 text-xs text-[#053d1e]">
                     <CheckCircle2 className="w-5 h-5 text-[#053d1e] shrink-0" />
                     <div>
                       <p className="font-bold">Reserva 100% quitada antecipadamente</p>
-                      <p className="text-[11px] text-[#2d5a3c]">Não há saldo em aberto ou consumos pendentes. O valor a cobrar é de R$ 0,00.</p>
+                      <p className="text-[11px] text-[#2d5a3c]">
+                        Não há saldo em aberto ou consumos pendentes. O valor a cobrar é de R$ 0,00.
+                      </p>
                     </div>
                   </div>
                 )}
@@ -1068,7 +1073,10 @@ export const PaginaCheckout: React.FC = () => {
                   const valorParcela = linha.parcelas > 1 ? valorComTaxa / linha.parcelas : valorComTaxa;
 
                   return (
-                    <div key={linha.id} className="p-3.5 border border-[#c1c9bf] rounded-xl bg-white space-y-2.5 shadow-xs relative">
+                    <div
+                      key={linha.id}
+                      className="p-3.5 border border-[#c1c9bf] rounded-xl bg-white space-y-2.5 shadow-xs relative"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <input
                           type="text"
@@ -1121,7 +1129,9 @@ export const PaginaCheckout: React.FC = () => {
                           </label>
                           <select
                             value={linha.formaPagamento}
-                            onChange={(e) => handleAtualizarLinha(linha.id, 'formaPagamento', e.target.value as FormaPagamento)}
+                            onChange={(e) =>
+                              handleAtualizarLinha(linha.id, 'formaPagamento', e.target.value as FormaPagamento)
+                            }
                             className="w-full px-2.5 py-1.5 border border-[#c1c9bf] rounded-lg text-xs font-semibold bg-[#f8f9fa] focus:outline-none focus:border-[#053d1e]"
                           >
                             <option value="PIX">PIX</option>
@@ -1182,7 +1192,7 @@ export const PaginaCheckout: React.FC = () => {
                 </button>
               </div>
 
-              {/* DEMONSTRATIVO EM TEMPO REAL: TOTAL VS PAGO VS RESTANTE */}
+              {/* DEMONSTRATIVO EM TEMPO REAL */}
               <div className="p-3.5 rounded-xl border bg-[#f8f9fa] space-y-2 text-xs">
                 <div className="flex justify-between items-center text-[#414941]">
                   <span>Total da Conta (com taxas):</span>
@@ -1228,7 +1238,7 @@ export const PaginaCheckout: React.FC = () => {
                 />
               </div>
 
-              {/* AÇÃO FINAL: QUITAR OU PARCIAL */}
+              {/* AÇÃO FINAL */}
               <div className="space-y-2 pt-2">
                 {Math.abs(saldoRestante) <= 0.01 ? (
                   <button
@@ -1310,8 +1320,8 @@ export const PaginaCheckout: React.FC = () => {
                   type="button"
                   onClick={() => setTipoAlvoDivisao('TUDO')}
                   className={`p-2 rounded-lg font-bold border transition-colors ${tipoAlvoDivisao === 'TUDO'
-                    ? 'bg-[#053d1e] text-white border-[#053d1e]'
-                    : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d]'
+                      ? 'bg-[#053d1e] text-white border-[#053d1e]'
+                      : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d]'
                     }`}
                 >
                   Tudo Junto
@@ -1320,8 +1330,8 @@ export const PaginaCheckout: React.FC = () => {
                   type="button"
                   onClick={() => setTipoAlvoDivisao('HOSPEDAGEM')}
                   className={`p-2 rounded-lg font-bold border transition-colors ${tipoAlvoDivisao === 'HOSPEDAGEM'
-                    ? 'bg-[#053d1e] text-white border-[#053d1e]'
-                    : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d]'
+                      ? 'bg-[#053d1e] text-white border-[#053d1e]'
+                      : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d]'
                     }`}
                 >
                   Só Diárias
@@ -1330,8 +1340,8 @@ export const PaginaCheckout: React.FC = () => {
                   type="button"
                   onClick={() => setTipoAlvoDivisao('CONSUMOS')}
                   className={`p-2 rounded-lg font-bold border transition-colors ${tipoAlvoDivisao === 'CONSUMOS'
-                    ? 'bg-[#053d1e] text-white border-[#053d1e]'
-                    : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d]'
+                      ? 'bg-[#053d1e] text-white border-[#053d1e]'
+                      : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d]'
                     }`}
                 >
                   Só Bar/Loja
@@ -1348,8 +1358,8 @@ export const PaginaCheckout: React.FC = () => {
                     type="button"
                     onClick={() => setQtdPessoasDivisao(num)}
                     className={`py-2.5 rounded-xl font-extrabold text-xs border transition-colors ${qtdPessoasDivisao === num
-                      ? 'bg-[#053d1e] text-white border-[#053d1e]'
-                      : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d] hover:bg-[#e6f4ea]'
+                        ? 'bg-[#053d1e] text-white border-[#053d1e]'
+                        : 'border-[#c1c9bf] bg-[#f8f9fa] text-[#191c1d] hover:bg-[#e6f4ea]'
                       }`}
                   >
                     {num}x
@@ -1497,9 +1507,7 @@ export const PaginaCheckout: React.FC = () => {
                 <p className="text-xs text-[#717971]">Selecione um produto para adicionar à conta.</p>
               ) : (
                 consumosPendentes.map((consumo, indice) => {
-                  const produto = produtos.find(
-                    (item: any) => String(getVal(item, 'produtoid', 'produtoId')) === consumo.produtoId
-                  );
+                  const produto = produtosMap.get(consumo.produtoId);
                   const preco = Number(getVal(produto, 'preco', 'preco') || 0);
                   return (
                     <div
@@ -1597,18 +1605,16 @@ export const PaginaCheckout: React.FC = () => {
                 <span className="text-[#717971]">Total Efetivamente Pago:</span>
                 <span className="font-bold text-[#137333]">{formatarMoeda(comprovanteCheckout.totalPago)}</span>
               </div>
-              {(comprovanteCheckout.observacoesCheckout ||
-                comprovanteCheckout.reserva.observacoes_checkout) && (
-                  <div className="pt-2 border-t border-[#e1e3e4] text-left">
-                    <span className="text-[#717971] block font-semibold mb-1 text-[11px]">
-                      Observações do Check-out:
-                    </span>
-                    <p className="text-[#191c1d] bg-white p-2.5 rounded-lg border border-[#c1c9bf] whitespace-pre-wrap leading-relaxed text-xs">
-                      {comprovanteCheckout.observacoesCheckout ||
-                        comprovanteCheckout.reserva.observacoes_checkout}
-                    </p>
-                  </div>
-                )}
+              {(comprovanteCheckout.observacoesCheckout || comprovanteCheckout.reserva.observacoes_checkout) && (
+                <div className="pt-2 border-t border-[#e1e3e4] text-left">
+                  <span className="text-[#717971] block font-semibold mb-1 text-[11px]">
+                    Observações do Check-out:
+                  </span>
+                  <p className="text-[#191c1d] bg-white p-2.5 rounded-lg border border-[#c1c9bf] whitespace-pre-wrap leading-relaxed text-xs">
+                    {comprovanteCheckout.observacoesCheckout || comprovanteCheckout.reserva.observacoes_checkout}
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2 pt-2">
@@ -1622,7 +1628,7 @@ export const PaginaCheckout: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setComprovanteCheckout(null)}
-                className="flex-1 py-2.5 bg-[#053d1e] text-white rounded-xl text-xs font-bold hover:bg-[#043017] cursor-pointer"
+                className="flex-1 py-2.5 bg-[#053d1e] text-white rounded-xl text-xs font-bold hover:bg-[#225533] cursor-pointer"
               >
                 Concluir
               </button>

@@ -3,99 +3,123 @@ import {
   Building2,
   CheckCircle2,
   Clock,
-  Copy,
   CreditCard,
-  Database,
   Mail,
   Percent,
   Phone,
-  RotateCcw,
   Save,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useHotel } from '../contextos/ContextoHotel';
 import { FormaPagamento } from '../tipos';
-import { ModalConfirmacao } from '../componentes/comuns/ModalConfirmacao';
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (Supabase)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
 };
 
+const VALORES_PADRAO_CONFIG = {
+  hotelnome: 'Hotel Fazenda Anew',
+  hotellocalizacao: 'Corguinho - Mato Grosso do Sul - Brasil',
+  telefonehotel: '(67) 3251-1234',
+  emailhotel: 'contato@fazendaanew.com.br',
+  checkintime: '09:00',
+  checkouttime: '15:00',
+  criancaidadelimitegratis: 5,
+  criancaidadelimitemeia: 11,
+  criancaidadeintegral: 12,
+  criancaporcentagemmeiadiaria: 50,
+  criancadescontogratuis: 100,
+  capacidademaximaadultosporquarto: 4,
+  capacidademaximacriancasporquarto: 3,
+  formapagamentopadrao: 'PIX' as FormaPagamento,
+  porcentagementradaminima: 30,
+};
+
 export const PaginaConfiguracoes: React.FC = () => {
-  const { configuracoes, salvarConfiguracoes, restaurarDadosPadrao } = useHotel();
+  const { configuracoes, salvarConfiguracoes } = useHotel();
 
-  // Estados locais do formulário - Identificação do Hotel
-  const [nomeHotel, setNomeHotel] = useState<string>('Hotel Fazenda Anew');
-  const [localizacao, setLocalizacao] = useState<string>('Corguinho - Mato Grosso do Sul - Brasil');
-  const [telefoneHotel, setTelefoneHotel] = useState<string>('(67) 3251-1234');
-  const [emailHotel, setEmailHotel] = useState<string>('contato@fazendaanew.com.br');
+  const [nomeHotel, setNomeHotel] = useState<string>(VALORES_PADRAO_CONFIG.hotelnome);
+  const [localizacao, setLocalizacao] = useState<string>(VALORES_PADRAO_CONFIG.hotellocalizacao);
+  const [telefoneHotel, setTelefoneHotel] = useState<string>(VALORES_PADRAO_CONFIG.telefonehotel);
+  const [emailHotel, setEmailHotel] = useState<string>(VALORES_PADRAO_CONFIG.emailhotel);
 
-  // Estados locais - Horários Padrão
-  const [checkinHora, setCheckinHora] = useState<string>('09:00');
-  const [checkoutHora, setCheckoutHora] = useState<string>('15:00');
+  const [checkinHora, setCheckinHora] = useState<string>(VALORES_PADRAO_CONFIG.checkintime);
+  const [checkoutHora, setCheckoutHora] = useState<string>(VALORES_PADRAO_CONFIG.checkouttime);
 
-  // Estados locais - Regras de Desconto para Crianças
-  const [criancaLimiteGratis, setCriancaLimiteGratis] = useState<number>(5);
-  const [criancaLimiteMeia, setCriancaLimiteMeia] = useState<number>(11);
-  const [criancaLimiteIntegral, setCriancaLimiteIntegral] = useState<number>(12);
-  const [criancaPorcentagemMeia, setCriancaPorcentagemMeia] = useState<number>(50);
-  const [criancaDescontoGratis, setCriancaDescontoGratis] = useState<number>(100);
+  const [criancaLimiteGratis, setCriancaLimiteGratis] = useState<number>(VALORES_PADRAO_CONFIG.criancaidadelimitegratis);
+  const [criancaLimiteMeia, setCriancaLimiteMeia] = useState<number>(VALORES_PADRAO_CONFIG.criancaidadelimitemeia);
+  const [criancaLimiteIntegral, setCriancaLimiteIntegral] = useState<number>(VALORES_PADRAO_CONFIG.criancaidadeintegral);
+  const [criancaPorcentagemMeia, setCriancaPorcentagemMeia] = useState<number>(
+    VALORES_PADRAO_CONFIG.criancaporcentagemmeiadiaria
+  );
+  const [criancaDescontoGratis, setCriancaDescontoGratis] = useState<number>(
+    VALORES_PADRAO_CONFIG.criancadescontogratuis
+  );
 
-  // Estados locais - Capacidade dos Quartos
-  const [capacidadeMaxAdultos, setCapacidadeMaxAdultos] = useState<number>(4);
-  const [capacidadeMaxCriancas, setCapacidadeMaxCriancas] = useState<number>(3);
+  const [capacidadeMaxAdultos, setCapacidadeMaxAdultos] = useState<number>(
+    VALORES_PADRAO_CONFIG.capacidademaximaadultosporquarto
+  );
+  const [capacidadeMaxCriancas, setCapacidadeMaxCriancas] = useState<number>(
+    VALORES_PADRAO_CONFIG.capacidademaximacriancasporquarto
+  );
 
-  // Estados locais - Configurações de Pagamento (Tipado com FormaPagamento)
-  const [formaPagamentoPadrao, setFormaPagamentoPadrao] = useState<FormaPagamento>('PIX');
-  const [porcentagemEntradaMinima, setPorcentagemEntradaMinima] = useState<number>(30);
+  const [formaPagamentoPadrao, setFormaPagamentoPadrao] = useState<FormaPagamento>(
+    VALORES_PADRAO_CONFIG.formapagamentopadrao
+  );
+  const [porcentagemEntradaMinima, setPorcentagemEntradaMinima] = useState<number>(
+    VALORES_PADRAO_CONFIG.porcentagementradaminima
+  );
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [salvando, setSalvando] = useState<boolean>(false);
-  const [modalResetAberto, setModalResetAberto] = useState<boolean>(false);
 
-  // Sincroniza com as configurações vindas da API .NET assim que estiverem carregadas
   useEffect(() => {
-    if (configuracoes) {
-      setNomeHotel(getVal(configuracoes, 'hotelnome', 'hotelNome') || 'Hotel Fazenda Anew');
-      setLocalizacao(
-        getVal(configuracoes, 'hotellocalizacao', 'hotelLocalizacao') || 'Corguinho - Mato Grosso do Sul - Brasil'
-      );
-      setTelefoneHotel(getVal(configuracoes, 'telefonehotel', 'telefoneHotel') || '(67) 3251-1234');
-      setEmailHotel(getVal(configuracoes, 'emailhotel', 'emailHotel') || 'contato@fazendaanew.com.br');
+    if (!configuracoes) return;
 
-      setCheckinHora(getVal(configuracoes, 'checkintime', 'checkinTime') || '09:00');
-      setCheckoutHora(getVal(configuracoes, 'checkouttime', 'checkoutTime') || '15:00');
+    setNomeHotel(getVal(configuracoes, 'hotelnome', 'hotelNome') ?? VALORES_PADRAO_CONFIG.hotelnome);
+    setLocalizacao(getVal(configuracoes, 'hotellocalizacao', 'hotelLocalizacao') ?? VALORES_PADRAO_CONFIG.hotellocalizacao);
+    setTelefoneHotel(getVal(configuracoes, 'telefonehotel', 'telefoneHotel') ?? VALORES_PADRAO_CONFIG.telefonehotel);
+    setEmailHotel(getVal(configuracoes, 'emailhotel', 'emailHotel') ?? VALORES_PADRAO_CONFIG.emailhotel);
 
-      setCriancaLimiteGratis(Number(getVal(configuracoes, 'criancaidadelimitegratis', 'criancaIdadeLimiteGratis')) || 5);
-      setCriancaLimiteMeia(Number(getVal(configuracoes, 'criancaidadelimitemeia', 'criancaIdadeLimiteMeia')) || 11);
-      setCriancaLimiteIntegral(Number(getVal(configuracoes, 'criancaidadeintegral', 'criancaIdadeIntegral')) || 12);
-      setCriancaPorcentagemMeia(
-        Number(getVal(configuracoes, 'criancaporcentagemmeiadiaria', 'criancaPorcentagemMeiaDiaria')) || 50
-      );
-      setCriancaDescontoGratis(
-        Number(getVal(configuracoes, 'criancadescontogratuis', 'criancaDescontoGratuis')) || 100
-      );
+    setCheckinHora(getVal(configuracoes, 'checkintime', 'checkinTime') ?? VALORES_PADRAO_CONFIG.checkintime);
+    setCheckoutHora(getVal(configuracoes, 'checkouttime', 'checkoutTime') ?? VALORES_PADRAO_CONFIG.checkouttime);
 
-      setCapacidadeMaxAdultos(
-        Number(getVal(configuracoes, 'capacidademaximaadultosporquarto', 'capacidadeMaximaAdultosPorQuarto')) || 4
-      );
-      setCapacidadeMaxCriancas(
-        Number(getVal(configuracoes, 'capacidademaximacriancasporquarto', 'capacidadeMaximaCriancasPorQuarto')) || 3
-      );
+    const limGratis = getVal(configuracoes, 'criancaidadelimitegratis', 'criancaIdadeLimiteGratis');
+    setCriancaLimiteGratis(limGratis !== undefined ? Number(limGratis) : VALORES_PADRAO_CONFIG.criancaidadelimitegratis);
 
-      const formaPag = getVal(configuracoes, 'formapagamentopadrao', 'formaPagamentoPadrao');
-      if (formaPag) {
-        setFormaPagamentoPadrao(formaPag as FormaPagamento);
-      }
+    const limMeia = getVal(configuracoes, 'criancaidadelimitemeia', 'criancaIdadeLimiteMeia');
+    setCriancaLimiteMeia(limMeia !== undefined ? Number(limMeia) : VALORES_PADRAO_CONFIG.criancaidadelimitemeia);
 
-      setPorcentagemEntradaMinima(
-        Number(getVal(configuracoes, 'porcentagementradaminima', 'porcentagemEntradaMinima')) || 30
-      );
+    const limInt = getVal(configuracoes, 'criancaidadeintegral', 'criancaIdadeIntegral');
+    setCriancaLimiteIntegral(limInt !== undefined ? Number(limInt) : VALORES_PADRAO_CONFIG.criancaidadeintegral);
+
+    const pctMeia = getVal(configuracoes, 'criancaporcentagemmeiadiaria', 'criancaPorcentagemMeiaDiaria');
+    setCriancaPorcentagemMeia(pctMeia !== undefined ? Number(pctMeia) : VALORES_PADRAO_CONFIG.criancaporcentagemmeiadiaria);
+
+    const descGratis = getVal(configuracoes, 'criancadescontogratuis', 'criancaDescontoGratuis');
+    setCriancaDescontoGratis(descGratis !== undefined ? Number(descGratis) : VALORES_PADRAO_CONFIG.criancadescontogratuis);
+
+    const maxAdultos = getVal(configuracoes, 'capacidademaximaadultosporquarto', 'capacidadeMaximaAdultosPorQuarto');
+    setCapacidadeMaxAdultos(
+      maxAdultos !== undefined ? Number(maxAdultos) : VALORES_PADRAO_CONFIG.capacidademaximaadultosporquarto
+    );
+
+    const maxCriancas = getVal(configuracoes, 'capacidademaximacriancasporquarto', 'capacidadeMaximaCriancasPorQuarto');
+    setCapacidadeMaxCriancas(
+      maxCriancas !== undefined ? Number(maxCriancas) : VALORES_PADRAO_CONFIG.capacidademaximacriancasporquarto
+    );
+
+    const formaPag = getVal(configuracoes, 'formapagamentopadrao', 'formaPagamentoPadrao');
+    if (formaPag) {
+      setFormaPagamentoPadrao(formaPag as FormaPagamento);
     }
+
+    const pctEntrada = getVal(configuracoes, 'porcentagementradaminima', 'porcentagemEntradaMinima');
+    setPorcentagemEntradaMinima(
+      pctEntrada !== undefined ? Number(pctEntrada) : VALORES_PADRAO_CONFIG.porcentagementradaminima
+    );
   }, [configuracoes]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -125,19 +149,10 @@ export const PaginaConfiguracoes: React.FC = () => {
       await salvarConfiguracoes(payload);
       setFeedback('Configurações atualizadas com sucesso!');
       setTimeout(() => setFeedback(null), 4000);
-    } catch (err: any) {
+    } catch {
       setFeedback('Erro ao salvar as configurações.');
     } finally {
       setSalvando(false);
-    }
-  };
-
-  const handleConfirmarRestauracao = async () => {
-    setModalResetAberto(false);
-    if (restaurarDadosPadrao) {
-      await restaurarDadosPadrao();
-      setFeedback('Parâmetros restaurados para o padrão.');
-      setTimeout(() => setFeedback(null), 4000);
     }
   };
 
@@ -158,15 +173,6 @@ export const PaginaConfiguracoes: React.FC = () => {
             Parâmetros de horários, regras para crianças, capacidade dos quartos e políticas da propriedade.
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setModalResetAberto(true)}
-          className="px-3.5 py-2 text-xs font-semibold text-[#ba1a1a] hover:bg-[#ffdad6] border border-[#ffdad6] rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Restaurar Dados Padrão</span>
-        </button>
       </div>
 
       {feedback && (
@@ -401,7 +407,6 @@ export const PaginaConfiguracoes: React.FC = () => {
               </div>
             </div>
 
-            {/* Resumo das Regras */}
             <div className="bg-[#e6f4ea] border border-[#b8f0c2] rounded-lg p-3 text-xs">
               <p className="font-bold text-[#053d1e]">📋 Resumo das Regras:</p>
               <ul className="list-disc list-inside text-[#414941] mt-1 space-y-0.5">
@@ -530,20 +535,6 @@ export const PaginaConfiguracoes: React.FC = () => {
           </button>
         </div>
       </form>
-
-      {/* Modal de Confirmação para Restaurar Dados */}
-      {modalResetAberto && (
-        <ModalConfirmacao
-          aberto={modalResetAberto}
-          titulo="Restaurar Configurações Padrão"
-          mensagem="Deseja realmente redefinir todos os horários, capacidades e políticas de crianças para os valores originais de fábrica?"
-          tipo="perigo"
-          textoConfirmar="Sim, Restaurar Padrão"
-          textoCancelar="Cancelar"
-          onConfirmar={handleConfirmarRestauracao}
-          onCancelar={() => setModalResetAberto(false)}
-        />
-      )}
     </div>
   );
 };

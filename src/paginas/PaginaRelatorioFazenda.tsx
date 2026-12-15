@@ -1,26 +1,38 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import {
-  Building2,
-  DollarSign,
-  Printer,
-  Calendar,
-  Phone,
-  Copy,
-  Check,
-  Utensils,
-  Info,
-  Download,
-  BookOpen
-} from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import logoTucanoImg from '../imagens/logo-tucano-transparente.png';
+import {
+  BookOpen,
+  Building2,
+  Calendar,
+  Check,
+  Copy,
+  DollarSign,
+  Download,
+  Info,
+  Phone,
+  Printer,
+  Utensils,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../contextos/ContextoHotel';
-import { formatarMoeda, formatarData } from '../utilitarios/formatadores';
-import { hospedeService, reservaService } from '../servicos/api';
-import { Hospede } from '../tipos';
+import logoTucanoImg from '../imagens/logo-tucano-transparente.png';
+import { reservaService } from '../servicos/api';
+import { Hospede, Quarto, Reserva } from '../tipos';
+import { formatarData, formatarMoeda } from '../utilitarios/formatadores';
 
 type AbaRelatorio = 'QUARTOS' | 'REFEITORIO' | 'FINANCEIRO';
+
+const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
+  if (!obj) return undefined;
+  return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
+};
+
+const formatarDataLocalIso = (data: Date): string => {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+};
 
 let logoBase64Promise: Promise<string | null> | null = null;
 
@@ -100,7 +112,7 @@ export const exportarManualOperacionalPdf = async () => {
       ['1. Pré-Cadastro', 'Registro FNRH', 'O cliente preenche o formulário online ou a recepção faz o lançamento inicial.'],
       ['2. Sinal (50%)', 'Confirmar Sinal', 'Registrar o valor e a forma de pagamento (PIX, Cartão ou Dinheiro).'],
       ['3. Sem Sinal', 'Opção Check-out', 'Caso autorizado pelo gerente, assinalar para quitação total na saída.'],
-      ['4. Alocação', 'Mapa de Quartos', 'O quarto físico é alocado no calendário sem sobreposições.']
+      ['4. Alocação', 'Mapa de Quartos', 'O quarto físico é alocado no calendário sem sobreposições.'],
     ],
     theme: 'grid',
     headStyles: { fillColor: [72, 119, 77], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
@@ -108,8 +120,8 @@ export const exportarManualOperacionalPdf = async () => {
     columnStyles: {
       0: { cellWidth: 30, fontStyle: 'bold' },
       1: { cellWidth: 40, fontStyle: 'bold' },
-      2: { cellWidth: 'auto' }
-    }
+      2: { cellWidth: 'auto' },
+    },
   });
 
   const yRegras = (doc as any).lastAutoTable.finalY + 8;
@@ -124,7 +136,7 @@ export const exportarManualOperacionalPdf = async () => {
     body: [
       ['A partir de 12 anos', 'Adulto Integral', 'Paga 100% da diária', 'Soma na coluna "Adultos"'],
       ['6 a 11 anos', 'Criança Meia', 'Paga 50% da diária', 'Soma na coluna "Crianças"'],
-      ['0 a 5 anos', 'Criança Grátis', 'Isento (100% gratuito)', 'Ignorado na contagem de pagantes']
+      ['0 a 5 anos', 'Criança Grátis', 'Isento (100% gratuito)', 'Ignorado na contagem de pagantes'],
     ],
     theme: 'grid',
     headStyles: { fillColor: [72, 119, 77], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
@@ -133,8 +145,8 @@ export const exportarManualOperacionalPdf = async () => {
       0: { cellWidth: 40, fontStyle: 'bold' },
       1: { cellWidth: 35 },
       2: { cellWidth: 45 },
-      3: { cellWidth: 'auto', fontStyle: 'bold' }
-    }
+      3: { cellWidth: 'auto', fontStyle: 'bold' },
+    },
   });
 
   const yAcoes = (doc as any).lastAutoTable.finalY + 8;
@@ -152,7 +164,7 @@ export const exportarManualOperacionalPdf = async () => {
       ['Suspender (Crédito)', 'Cancelamento com retenção de valor', 'Libera o quarto e guarda o pagamento como crédito para reagendamento.'],
       ['Realizar Check-in', 'Entrada dos hóspedes no hotel', 'Muda o status para HOSPEDADO e ativa o consumo.'],
       ['Ir para Check-out', 'Saída e fechamento de contas', 'Calcula diárias restantes + bar + loja e finaliza a fatura.'],
-      ['Cancelar Reserva', 'Desistência sem crédito futuro', 'Cancela o registro e desocupa o quarto em definitivo.']
+      ['Cancelar Reserva', 'Desistência sem crédito futuro', 'Cancela o registro e desocupa o quarto em definitivo.'],
     ],
     theme: 'grid',
     headStyles: { fillColor: [72, 119, 77], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
@@ -160,8 +172,8 @@ export const exportarManualOperacionalPdf = async () => {
     columnStyles: {
       0: { cellWidth: 40, fontStyle: 'bold' },
       1: { cellWidth: 55 },
-      2: { cellWidth: 'auto' }
-    }
+      2: { cellWidth: 'auto' },
+    },
   });
 
   const yFolha = (doc as any).lastAutoTable.finalY + 8;
@@ -177,7 +189,7 @@ export const exportarManualOperacionalPdf = async () => {
       ['Ocupação por Quarto', 'Recepção e Governança', 'Divisão por blocos (B, C, D) com indicação de todos os ocupantes.'],
       ['Relação do Refeitório', 'Cozinha e Eventos', 'Contagem diária exata de refeições (Adultos, Meias e Isentos).'],
       ['Valores a Receber', 'Caixa e Administração', 'Listagem de contatos e saldos pendentes a liquidar no check-out.'],
-      ['WhatsApp e PDF', 'Equipe de Operações', 'Envio automático do resumo em texto e exportação direta da folha A4.']
+      ['WhatsApp e PDF', 'Equipe de Operações', 'Envio automático do resumo em texto e exportação direta da folha A4.'],
     ],
     theme: 'grid',
     headStyles: { fillColor: [72, 119, 77], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
@@ -185,8 +197,8 @@ export const exportarManualOperacionalPdf = async () => {
     columnStyles: {
       0: { cellWidth: 45, fontStyle: 'bold' },
       1: { cellWidth: 45 },
-      2: { cellWidth: 'auto' }
-    }
+      2: { cellWidth: 'auto' },
+    },
   });
 
   const pageCount = doc.getNumberOfPages();
@@ -194,7 +206,9 @@ export const exportarManualOperacionalPdf = async () => {
     doc.setPage(i);
     doc.setFontSize(7.5);
     doc.setTextColor(130, 130, 130);
-    doc.text(`Hotel Fazenda Anew • Procedimento Operacional Padrão • Página ${i} de ${pageCount}`, 105, 290, { align: 'center' });
+    doc.text(`Hotel Fazenda Anew • Procedimento Operacional Padrão • Página ${i} de ${pageCount}`, 105, 290, {
+      align: 'center',
+    });
   }
 
   doc.save('Hotel_Fazenda_Anew_Manual_Operacional.pdf');
@@ -220,14 +234,13 @@ const calcularIdade = (dataNascStr?: string | null): number | null => {
 };
 
 export const PaginaRelatorioFazenda: React.FC = () => {
-  const { reservas, quartos, hospedes } = useHotel();
+  const { reservas: reservasContexto, quartos, hospedes } = useHotel();
   const [abaAtiva, setAbaAtiva] = useState<AbaRelatorio>('QUARTOS');
   const [acompanhantesPeriodo, setAcompanhantesPeriodo] = useState<any[]>([]);
-  const [hospedesLive, setHospedesLive] = useState<Hospede[]>([]);
+  const [reservasForaJanela, setReservasForaJanela] = useState<Reserva[] | null>(null);
   const [copiadoWhatsApp, setCopiadoWhatsApp] = useState<boolean>(false);
 
-  // Define padrão do final de semana atual/próximo
-  const obterFimDeSemanaPadrao = () => {
+  const obterFimDeSemanaPadrao = useCallback(() => {
     const hoje = new Date();
     const diaSemana = hoje.getDay();
     const diffParaSexta = (5 - diaSemana + 7) % 7;
@@ -237,21 +250,35 @@ export const PaginaRelatorioFazenda: React.FC = () => {
     domingo.setDate(sexta.getDate() + 2);
 
     return {
-      inicio: sexta.toISOString().split('T')[0],
-      fim: domingo.toISOString().split('T')[0],
+      inicio: formatarDataLocalIso(sexta),
+      fim: formatarDataLocalIso(domingo),
     };
-  };
+  }, []);
 
-  const fdsPadrao = useMemo(() => obterFimDeSemanaPadrao(), []);
+  const fdsPadrao = useMemo(() => obterFimDeSemanaPadrao(), [obterFimDeSemanaPadrao]);
   const [dataInicio, setDataInicio] = useState<string>(fdsPadrao.inicio);
   const [dataFim, setDataFim] = useState<string>(fdsPadrao.fim);
 
-  // Carrega acompanhantes direto da tabela acompanhante (via reservaid) e hóspedes da API .NET
-  const carregarDadosCompletos = useCallback(async () => {
+  // Carrega acompanhantes do período (e busca reservas da API apenas se o período estiver fora da janela em memória)
+  const carregarDadosPeriodo = useCallback(async () => {
+    if (!dataInicio || !dataFim) return;
+
+    const hoje = new Date();
+    const limitePassado = new Date(hoje);
+    limitePassado.setDate(hoje.getDate() - 55);
+    const limiteFuturo = new Date(hoje);
+    limiteFuturo.setDate(hoje.getDate() + 360);
+
+    const dtInicio = new Date(`${dataInicio}T12:00:00`);
+    const dtFim = new Date(`${dataFim}T12:00:00`);
+    const foraDaJanela = dtInicio < limitePassado || dtFim > limiteFuturo;
+
     try {
-      const [resAcomps, resHosp] = await Promise.all([
+      const [resAcomps, resReservas] = await Promise.all([
         reservaService.listarAcompanhantesPorPeriodo(dataInicio, dataFim),
-        hospedeService.listar({ apenasAtivos: true }),
+        foraDaJanela
+          ? reservaService.listarPorPeriodo(dataInicio, dataFim)
+          : Promise.resolve(null),
       ]);
 
       if (resAcomps.sucesso && Array.isArray(resAcomps.dados)) {
@@ -260,143 +287,192 @@ export const PaginaRelatorioFazenda: React.FC = () => {
         setAcompanhantesPeriodo([]);
       }
 
-      if (resHosp.dados) {
-        setHospedesLive(resHosp.dados as Hospede[]);
+      if (resReservas) {
+        setReservasForaJanela(
+          resReservas.sucesso && Array.isArray(resReservas.dados) ? resReservas.dados : []
+        );
+      } else {
+        setReservasForaJanela(null);
       }
     } catch (err) {
-      console.warn('[PaginaRelatorioFazenda] Erro ao carregar acompanhantes e hóspedes da API:', err);
+      console.warn('[PaginaRelatorioFazenda] Erro ao carregar dados do período:', err);
     }
   }, [dataInicio, dataFim]);
 
   useEffect(() => {
-    carregarDadosCompletos();
-  }, [carregarDadosCompletos]);
+    carregarDadosPeriodo();
+  }, [carregarDadosPeriodo]);
 
-  // Mapa consolidado de hóspedes
+  // Mapas O(1) para hóspedes, quartos e acompanhantes
   const mapaHospedes = useMemo(() => {
     const mapa = new Map<number, Hospede>();
-    (hospedes || []).forEach(h => mapa.set(Number(h.hospedeid), h));
-    (hospedesLive || []).forEach(h => mapa.set(Number(h.hospedeid), { ...mapa.get(Number(h.hospedeid)), ...h }));
+    (hospedes || []).forEach((h: any) => mapa.set(Number(getVal(h, 'hospedeid', 'hospedeId')), h));
     return mapa;
-  }, [hospedes, hospedesLive]);
+  }, [hospedes]);
+
+  const mapaQuartos = useMemo(() => {
+    const mapa = new Map<string, Quarto>();
+    (quartos || []).forEach((q: any) => mapa.set(String(getVal(q, 'quartoid', 'quartoId')), q));
+    return mapa;
+  }, [quartos]);
+
+  const acompanhantesPorReservaMap = useMemo(() => {
+    const mapa = new Map<number, any[]>();
+    for (const a of acompanhantesPeriodo || []) {
+      const rId = Number(a.reservaid ?? a.reservaId);
+      if (!rId) continue;
+      const normalizado = {
+        acompanhanteid: Number(a.acompanhanteid ?? a.acompanhanteId),
+        cadastroid: (a.cadastroid ?? a.cadastroId) ? Number(a.cadastroid ?? a.cadastroId) : null,
+        reservaid: rId,
+        nomecompleto: a.nomecompleto || a.nomeCompleto || a.nome || '',
+        documento: a.documento || '',
+        datanascimento: a.datanascimento || a.dataNascimento || null,
+        menoridade: Boolean(a.menoridade ?? a.menorIdade ?? false),
+        observacoes: a.observacoes || '',
+        cortesia: Boolean(a.cortesia ?? false),
+        parentesco: a.parentesco || a.grauparentesco || a.relacao || '',
+      };
+      const lista = mapa.get(rId);
+      if (lista) lista.push(normalizado);
+      else mapa.set(rId, [normalizado]);
+    }
+    return mapa;
+  }, [acompanhantesPeriodo]);
 
   // Filtra as reservas ativas dentro do período informado
   const reservasDoPeriodo = useMemo(() => {
-    const statusValidos = ['RESERVADO', 'HOSPEDADO', 'CONCLUIDA', 'PRE_RESERVA'];
-    return (reservas || []).filter(r => {
-      if (!statusValidos.includes(r.statusreserva)) return false;
-      const entrada = (r.dataentrada || '').split('T')[0];
-      const saida = (r.datasaida || '').split('T')[0];
-      return entrada <= dataFim && saida >= dataInicio;
+    const fonte = reservasForaJanela ?? reservasContexto ?? [];
+    const statusValidos = new Set(['RESERVADO', 'HOSPEDADO', 'CONCLUIDA', 'PRE_RESERVA']);
+
+    return (fonte as any[]).filter((r) => {
+      const status = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase();
+      if (!statusValidos.has(status)) return false;
+      const entrada = String(getVal(r, 'dataentrada', 'dataEntrada') || '').split('T')[0];
+      const saida = String(getVal(r, 'datasaida', 'dataSaida') || '').split('T')[0];
+      return Boolean(entrada && saida && entrada <= dataFim && saida >= dataInicio);
     });
-  }, [reservas, dataInicio, dataFim]);
+  }, [reservasForaJanela, reservasContexto, dataInicio, dataFim]);
 
-  // Enriquece as reservas com titular (hospede) + acompanhantes (acompanhante via reservaid)
+  // Enriquece as reservas em O(N) com lookups diretos via Map
   const reservasEnriquecidas = useMemo(() => {
-    return reservasDoPeriodo.map(reserva => {
-      const quarto = quartos?.find(q => String(q.quartoid) === String(reserva.quartoid));
-      const titular = mapaHospedes.get(Number(reserva.hospedeid));
+    return reservasDoPeriodo
+      .map((reserva: any) => {
+        const resId = Number(getVal(reserva, 'reservaid', 'reservaId'));
+        const qId = String(getVal(reserva, 'quartoid', 'quartoId'));
+        const hId = Number(getVal(reserva, 'hospedeid', 'hospedeId'));
 
-      const acompsDaReserva = (acompanhantesPeriodo || [])
-        .filter((a: any) => Number(a.reservaid ?? a.reservaId) === Number(reserva.reservaid))
-        .map((a: any) => ({
-          acompanhanteid: Number(a.acompanhanteid ?? a.acompanhanteId),
-          cadastroid: (a.cadastroid ?? a.cadastroId) ? Number(a.cadastroid ?? a.cadastroId) : null,
-          reservaid: Number(a.reservaid ?? a.reservaId),
-          nomecompleto: a.nomecompleto || a.nomeCompleto || a.nome || '',
-          documento: a.documento || '',
-          datanascimento: a.datanascimento || a.dataNascimento || null,
-          menoridade: Boolean(a.menoridade ?? a.menorIdade ?? false),
-          observacoes: a.observacoes || '',
-          cortesia: Boolean(a.cortesia ?? false),
-        }));
+        const quarto = mapaQuartos.get(qId);
+        const titular = mapaHospedes.get(hId);
+        const acompsDaReserva = acompanhantesPorReservaMap.get(resId) || [];
 
-      const idadeTitular = calcularIdade(titular?.datanascimento);
-      const obsReserva = String(reserva.observacoes || '').toUpperCase();
-      const titularCortesia =
-        obsReserva.includes('(TITULAR)') && obsReserva.includes('CORTESIA');
+        const idadeTitular = calcularIdade(titular?.datanascimento);
+        const obsReserva = String(getVal(reserva, 'observacoes', 'observacoes') || '').toUpperCase();
+        const titularCortesia = obsReserva.includes('(TITULAR)') && obsReserva.includes('CORTESIA');
 
-      let adultosCalc = 0;
-      let criancasMeiaCalc = 0;
-      let criancasGratisCalc = 0;
-      let cortesiasCalc = titularCortesia ? 1 : 0;
+        let adultosCalc = 0;
+        let criancasMeiaCalc = 0;
+        let criancasGratisCalc = 0;
+        let cortesiasCalc = titularCortesia ? 1 : 0;
 
-      // Titular (sempre conta fisicamente no refeitório)
-      if (idadeTitular !== null) {
-        if (idadeTitular >= 12) adultosCalc++;
-        else if (idadeTitular >= 6) criancasMeiaCalc++;
-        else criancasGratisCalc++;
-      } else {
-        adultosCalc++;
-      }
-
-      // Acompanhantes (todos contam fisicamente no refeitório, inclusive cortesias)
-      acompsDaReserva.forEach((a: any) => {
-        if (a.cortesia) {
-          cortesiasCalc++;
-        }
-        const idade = calcularIdade(a.datanascimento);
-        if (idade !== null) {
-          if (idade >= 12) adultosCalc++;
-          else if (idade >= 6) criancasMeiaCalc++;
+        if (idadeTitular !== null) {
+          if (idadeTitular >= 12) adultosCalc++;
+          else if (idadeTitular >= 6) criancasMeiaCalc++;
           else criancasGratisCalc++;
         } else {
-          if (a.menoridade === false) adultosCalc++;
-          else if (a.menoridade === true) criancasMeiaCalc++;
-          else adultosCalc++;
+          adultosCalc++;
         }
-      });
 
-      const temListaAcomp = acompsDaReserva.length > 0;
-      const qtdAdultos = temListaAcomp
-        ? adultosCalc
-        : Math.max(adultosCalc, Number(reserva.adultos || 1) + cortesiasCalc);
+        acompsDaReserva.forEach((a: any) => {
+          if (a.cortesia) {
+            cortesiasCalc++;
+          }
+          const idade = calcularIdade(a.datanascimento);
+          if (idade !== null) {
+            if (idade >= 12) adultosCalc++;
+            else if (idade >= 6) criancasMeiaCalc++;
+            else criancasGratisCalc++;
+          } else {
+            if (a.menoridade === false) adultosCalc++;
+            else if (a.menoridade === true) criancasMeiaCalc++;
+            else adultosCalc++;
+          }
+        });
 
-      const qtdCriancasMeia = temListaAcomp
-        ? criancasMeiaCalc
-        : Number(reserva.criancas || 0);
+        const temListaAcomp = acompsDaReserva.length > 0;
+        const qtdAdultos = temListaAcomp
+          ? adultosCalc
+          : Math.max(adultosCalc, Number(getVal(reserva, 'adultos', 'adultos') || 1) + cortesiasCalc);
 
-      const qtdCriancasGratis = criancasGratisCalc;
+        const qtdCriancasMeia = temListaAcomp
+          ? criancasMeiaCalc
+          : Number(getVal(reserva, 'criancas', 'criancas') || 0);
 
-      const valorTotal = Number(reserva.valortotal || 0);
-      const valorPago = Number(reserva.valorpago || 0);
-      const saldoPendente = Number(reserva.saldo !== undefined ? reserva.saldo : Math.max(0, valorTotal - valorPago));
+        const qtdCriancasGratis = criancasGratisCalc;
 
-      return {
-        ...reserva,
-        quartoCodigo: quarto?.codigoidentificador || reserva.quartocodigo || reserva.quartonumero || 'S/N',
-        quartoCategoria: quarto?.categoria || 'Standard',
-        titularNome: reserva.hospedenome || titular?.nomecompleto || 'Hóspede',
-        titularTelefone: reserva.hospedetelefone || titular?.telefone || titular?.whatsapp || '',
-        acompanhantes: acompsDaReserva,
-        qtdAdultos,
-        qtdCriancasMeia,
-        qtdCriancasGratis,
-        qtdCortesias: cortesiasCalc,
-        totalPessoas: qtdAdultos + qtdCriancasMeia + qtdCriancasGratis,
-        valorTotal,
-        valorPago,
-        saldoPendente,
-      };
-    }).sort((a, b) => (a.quartoCodigo || '').localeCompare(b.quartoCodigo || ''));
-  }, [reservasDoPeriodo, quartos, mapaHospedes, acompanhantesPeriodo]);
+        const valorTotal = Number(getVal(reserva, 'valortotal', 'valorTotal') || 0);
+        const valorPago = Number(getVal(reserva, 'valorpago', 'valorPago') || 0);
+        const saldoRaw = getVal(reserva, 'saldo', 'saldo');
+        const saldoPendente = Number(saldoRaw !== undefined ? saldoRaw : Math.max(0, valorTotal - valorPago));
 
-  // Agrupamento exclusivo por Bloco B, C e D
+        return {
+          ...reserva,
+          reservaid: resId,
+          quartoid: qId,
+          dataentrada: String(getVal(reserva, 'dataentrada', 'dataEntrada') || '').split('T')[0],
+          datasaida: String(getVal(reserva, 'datasaida', 'dataSaida') || '').split('T')[0],
+          quartoCodigo:
+            (quarto as any)?.codigoidentificador ||
+            getVal(reserva, 'quartocodigo', 'quartoCodigo') ||
+            getVal(reserva, 'quartonumero', 'quartoNumero') ||
+            'S/N',
+          quartoCategoria: quarto?.categoria || 'Standard',
+          titularNome: getVal(reserva, 'hospedenome', 'hospedeNome') || titular?.nomecompleto || 'Hóspede',
+          titularTelefone:
+            getVal(reserva, 'hospedetelefone', 'hospedeTelefone') ||
+            titular?.telefone ||
+            titular?.whatsapp ||
+            '',
+          acompanhantes: acompsDaReserva,
+          qtdAdultos,
+          qtdCriancasMeia,
+          qtdCriancasGratis,
+          qtdCortesias: cortesiasCalc,
+          totalPessoas: qtdAdultos + qtdCriancasMeia + qtdCriancasGratis,
+          valorTotal,
+          valorPago,
+          saldoPendente,
+        };
+      })
+      .sort((a, b) => (a.quartoCodigo || '').localeCompare(b.quartoCodigo || ''));
+  }, [reservasDoPeriodo, mapaQuartos, mapaHospedes, acompanhantesPorReservaMap]);
+
+  // Agrupamento O(1) por Bloco B, C e D
   const quartosPorBloco = useMemo(() => {
     const blocos: Record<string, any[]> = {
       'Bloco B': [],
       'Bloco C': [],
-      'Bloco D': []
+      'Bloco D': [],
     };
 
+    const reservasPorQuarto = new Map<string, any[]>();
+    for (const r of reservasEnriquecidas) {
+      const qId = String(r.quartoid);
+      const lista = reservasPorQuarto.get(qId);
+      if (lista) lista.push(r);
+      else reservasPorQuarto.set(qId, [r]);
+    }
+
     const quartosOrdenados = [...(quartos || [])]
-      .filter(q => {
+      .filter((q) => {
         const cod = String(q.codigoidentificador || q.numero || '').toUpperCase();
         return cod !== 'DAY_USE' && cod !== 'DU';
       })
-      .sort((a, b) => String(a.codigoidentificador || a.numero).localeCompare(String(b.codigoidentificador || b.numero)));
+      .sort((a, b) =>
+        String(a.codigoidentificador || a.numero).localeCompare(String(b.codigoidentificador || b.numero))
+      );
 
-    quartosOrdenados.forEach(q => {
+    quartosOrdenados.forEach((q) => {
       const cod = String(q.codigoidentificador || q.numero || '').toUpperCase();
       let nomeBloco: string | null = null;
       if (cod.startsWith('B')) nomeBloco = 'Bloco B';
@@ -405,9 +481,10 @@ export const PaginaRelatorioFazenda: React.FC = () => {
 
       if (!nomeBloco) return;
 
-      const reservasDoQuarto = reservasEnriquecidas
-        .filter(r => String(r.quartoid) === String(q.quartoid))
-        .sort((a, b) => String(a.dataentrada || '').localeCompare(String(b.dataentrada || '')));
+      const qId = String(getVal(q, 'quartoid', 'quartoId'));
+      const reservasDoQuarto = (reservasPorQuarto.get(qId) || []).sort((a, b) =>
+        String(a.dataentrada || '').localeCompare(String(b.dataentrada || ''))
+      );
 
       blocos[nomeBloco].push({
         quarto: q,
@@ -422,28 +499,30 @@ export const PaginaRelatorioFazenda: React.FC = () => {
     return blocos;
   }, [quartos, reservasEnriquecidas]);
 
-  // Totais consolidados para a linha de fechamento do refeitório e financeiro
+  // Totais consolidados
   const totaisGerais = useMemo(() => {
-    return reservasEnriquecidas.reduce((acc, r) => ({
-      adultos: acc.adultos + r.qtdAdultos,
-      criancasMeia: acc.criancasMeia + r.qtdCriancasMeia,
-      criancasGratis: acc.criancasGratis + r.qtdCriancasGratis,
-      totalPessoas: acc.totalPessoas + r.totalPessoas,
-      valorTotal: acc.valorTotal + r.valorTotal,
-      valorPago: acc.valorPago + r.valorPago,
-      saldoPendente: acc.saldoPendente + r.saldoPendente,
-    }), {
-      adultos: 0,
-      criancasMeia: 0,
-      criancasGratis: 0,
-      totalPessoas: 0,
-      valorTotal: 0,
-      valorPago: 0,
-      saldoPendente: 0,
-    });
+    return reservasEnriquecidas.reduce(
+      (acc, r) => ({
+        adultos: acc.adultos + r.qtdAdultos,
+        criancasMeia: acc.criancasMeia + r.qtdCriancasMeia,
+        criancasGratis: acc.criancasGratis + r.qtdCriancasGratis,
+        totalPessoas: acc.totalPessoas + r.totalPessoas,
+        valorTotal: acc.valorTotal + r.valorTotal,
+        valorPago: acc.valorPago + r.valorPago,
+        saldoPendente: acc.saldoPendente + r.saldoPendente,
+      }),
+      {
+        adultos: 0,
+        criancasMeia: 0,
+        criancasGratis: 0,
+        totalPessoas: 0,
+        valorTotal: 0,
+        valorPago: 0,
+        saldoPendente: 0,
+      }
+    );
   }, [reservasEnriquecidas]);
 
-  // Copia o relatório de ocupação estruturado para o WhatsApp
   const handleCopiarWhatsApp = () => {
     let texto = `🌾 *HOTEL FAZENDA ANEW — FOLHA DE CAMPO*\n`;
     texto += `📅 *Período:* ${formatarData(dataInicio)} à ${formatarData(dataFim)}\n\n`;
@@ -452,17 +531,26 @@ export const PaginaRelatorioFazenda: React.FC = () => {
       if (lista.length === 0) return;
       texto += `🏨 *${bloco.toUpperCase()}*\n`;
 
-      lista.forEach(item => {
-        const listaReservas = item.reservas && item.reservas.length > 0 ? item.reservas : (item.reserva ? [item.reserva] : []);
+      lista.forEach((item) => {
+        const listaReservas =
+          item.reservas && item.reservas.length > 0
+            ? item.reservas
+            : item.reserva
+              ? [item.reserva]
+              : [];
         if (listaReservas.length > 0) {
           listaReservas.forEach((r: any) => {
             let acompsStr = '';
             if (r.acompanhantes && r.acompanhantes.length > 0) {
-              acompsStr = ' + ' + r.acompanhantes.map((a: any) => {
-                const idade = calcularIdade(a.datanascimento);
-                const idadeStr = idade !== null ? ` (${idade}a)` : '';
-                return `${a.nomecompleto || a.nome}${idadeStr}`;
-              }).join(', ');
+              acompsStr =
+                ' + ' +
+                r.acompanhantes
+                  .map((a: any) => {
+                    const idade = calcularIdade(a.datanascimento);
+                    const idadeStr = idade !== null ? ` (${idade}a)` : '';
+                    return `${a.nomecompleto || a.nome}${idadeStr}`;
+                  })
+                  .join(', ');
             }
             texto += `• *${item.codigo} [${formatarData(r.dataentrada)} a ${formatarData(r.datasaida)}]:* ${r.titularNome}${acompsStr}\n`;
           });
@@ -487,19 +575,20 @@ export const PaginaRelatorioFazenda: React.FC = () => {
     });
   };
 
-  // Exportação nativa direta em PDF com jsPDF + autotable
   const exportarPdfDireto = async () => {
-    const nomeAba = abaAtiva === 'QUARTOS'
-      ? 'Ocupacao_Quartos'
-      : abaAtiva === 'REFEITORIO'
-      ? 'Relacao_Refeitorio'
-      : 'Valores_a_Receber';
+    const nomeAba =
+      abaAtiva === 'QUARTOS'
+        ? 'Ocupacao_Quartos'
+        : abaAtiva === 'REFEITORIO'
+          ? 'Relacao_Refeitorio'
+          : 'Valores_a_Receber';
 
-    const tituloAba = abaAtiva === 'QUARTOS'
-      ? '1. Ocupação por Quarto (Blocos)'
-      : abaAtiva === 'REFEITORIO'
-      ? '2. Relação Geral / Refeitório'
-      : '3. Valores a Receber (Recepção)';
+    const tituloAba =
+      abaAtiva === 'QUARTOS'
+        ? '1. Ocupação por Quarto (Blocos)'
+        : abaAtiva === 'REFEITORIO'
+          ? '2. Relação Geral / Refeitório'
+          : '3. Valores a Receber (Recepção)';
 
     const nomeArquivo = `Hotel_Fazenda_Anew_${nomeAba}_${dataInicio}_a_${dataFim}.pdf`;
 
@@ -531,7 +620,9 @@ export const PaginaRelatorioFazenda: React.FC = () => {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(113, 121, 113);
-    doc.text(`${tituloAba} • ${reservasEnriquecidas.length} Reservas Ativas no Período`, 105, 23.5, { align: 'center' });
+    doc.text(`${tituloAba} • ${reservasEnriquecidas.length} Reservas Ativas no Período`, 105, 23.5, {
+      align: 'center',
+    });
 
     if (abaAtiva === 'QUARTOS') {
       const colunas = ['Quarto', 'Status / Categoria', 'Hóspedes / Acompanhantes', 'Período'];
@@ -540,45 +631,63 @@ export const PaginaRelatorioFazenda: React.FC = () => {
       Object.entries(quartosPorBloco).forEach(([bloco, lista]) => {
         body.push([
           {
-            content: `${bloco} (${lista.filter(i => i.ocupado).length} Ocupados / ${lista.length} Total)`,
+            content: `${bloco} (${lista.filter((i) => i.ocupado).length} Ocupados / ${lista.length} Total)`,
             colSpan: 4,
             styles: {
               fillColor: [30, 70, 32],
               textColor: [255, 255, 255],
               fontStyle: 'bold',
               fontSize: 8,
-              halign: 'left'
-            }
-          }
+              halign: 'left',
+            },
+          },
         ]);
 
-        lista.forEach(item => {
-          const listaReservas = item.reservas && item.reservas.length > 0 ? item.reservas : (item.reserva ? [item.reserva] : []);
+        lista.forEach((item) => {
+          const listaReservas =
+            item.reservas && item.reservas.length > 0
+              ? item.reservas
+              : item.reserva
+                ? [item.reserva]
+                : [];
 
           if (listaReservas.length > 0) {
             listaReservas.forEach((r: any) => {
               let acompsTexto = `${r.titularNome} (Titular)`;
               if (r.acompanhantes && r.acompanhantes.length > 0) {
-                acompsTexto += '\nAcompanhantes:\n' + r.acompanhantes.map((a: any) => {
-                  const idade = calcularIdade(a.datanascimento);
-                  const idadeStr = idade !== null ? ` (${idade}a)` : '';
-                  const parentescoStr = a.parentesco ? ` - ${a.parentesco}` : '';
-                  return `• ${a.nomecompleto || a.nome}${idadeStr}${parentescoStr}`;
-                }).join('\n');
+                acompsTexto +=
+                  '\nAcompanhantes:\n' +
+                  r.acompanhantes
+                    .map((a: any) => {
+                      const idade = calcularIdade(a.datanascimento);
+                      const idadeStr = idade !== null ? ` (${idade}a)` : '';
+                      const parentescoStr = a.parentesco ? ` - ${a.parentesco}` : '';
+                      return `• ${a.nomecompleto || a.nome}${idadeStr}${parentescoStr}`;
+                    })
+                    .join('\n');
               }
 
               body.push([
                 { content: item.codigo, styles: { fontStyle: 'bold', halign: 'center', textColor: [5, 61, 30] } },
                 { content: `OCUPADO\n${item.categoria || 'Standard'}`, styles: { halign: 'center', fontSize: 7 } },
                 { content: acompsTexto, styles: { halign: 'left' } },
-                { content: `${formatarData(r.dataentrada)}\na\n${formatarData(r.datasaida)}`, styles: { halign: 'center' } },
+                {
+                  content: `${formatarData(r.dataentrada)}\na\n${formatarData(r.datasaida)}`,
+                  styles: { halign: 'center' },
+                },
               ]);
             });
           } else {
             body.push([
               { content: item.codigo, styles: { fontStyle: 'bold', halign: 'center', textColor: [120, 120, 120] } },
-              { content: `DISPONÍVEL\n${item.categoria || 'Standard'}`, styles: { halign: 'center', textColor: [120, 120, 120], fontSize: 7 } },
-              { content: 'LIVRE / DISPONÍVEL', styles: { halign: 'left', fontStyle: 'italic', textColor: [130, 130, 130] } },
+              {
+                content: `DISPONÍVEL\n${item.categoria || 'Standard'}`,
+                styles: { halign: 'center', textColor: [120, 120, 120], fontSize: 7 },
+              },
+              {
+                content: 'LIVRE / DISPONÍVEL',
+                styles: { halign: 'left', fontStyle: 'italic', textColor: [130, 130, 130] },
+              },
               { content: '-', styles: { halign: 'center', textColor: [130, 130, 130] } },
             ]);
           }
@@ -588,68 +697,102 @@ export const PaginaRelatorioFazenda: React.FC = () => {
       autoTable(doc, {
         startY: 27,
         head: [colunas],
-        body: body,
+        body,
         theme: 'grid',
         headStyles: {
           fillColor: [72, 119, 77],
           textColor: [255, 255, 255],
           fontSize: 7.5,
           fontStyle: 'bold',
-          halign: 'center'
+          halign: 'center',
         },
         styles: {
           fontSize: 7,
           cellPadding: 2,
           lineColor: [209, 213, 219],
           lineWidth: 0.15,
-          textColor: [25, 28, 29]
+          textColor: [25, 28, 29],
         },
         columnStyles: {
           0: { cellWidth: 20 },
           1: { cellWidth: 32 },
           2: { cellWidth: 'auto' },
-          3: { cellWidth: 28 }
+          3: { cellWidth: 28 },
         },
-        margin: { top: 10, bottom: 12, left: 8, right: 8 }
+        margin: { top: 10, bottom: 12, left: 8, right: 8 },
       });
     } else if (abaAtiva === 'REFEITORIO') {
-      const colunas = ['Quarto', 'Período', 'Hóspedes no Quarto', 'Adultos (>=12a)', 'Crianças (6-11a)', 'Grátis (0-5a)', 'Total Pessoas'];
+      const colunas = [
+        'Quarto',
+        'Período',
+        'Hóspedes no Quarto',
+        'Adultos (>=12a)',
+        'Crianças (6-11a)',
+        'Grátis (0-5a)',
+        'Total Pessoas',
+      ];
       const body: any[] = [];
 
-      reservasEnriquecidas.forEach(r => {
+      reservasEnriquecidas.forEach((r) => {
         let hospedesTexto = `${r.titularNome} (Titular)`;
         if (r.acompanhantes && r.acompanhantes.length > 0) {
-          hospedesTexto += '\n' + r.acompanhantes.map((a: any) => {
-            const idade = calcularIdade(a.datanascimento);
-            const idadeStr = idade !== null ? ` (${idade}a)` : '';
-            const cortStr = a.cortesia ? ' [Cortesia]' : '';
-            return `• ${a.nomecompleto || a.nome}${idadeStr}${cortStr}`;
-          }).join('\n');
+          hospedesTexto +=
+            '\n' +
+            r.acompanhantes
+              .map((a: any) => {
+                const idade = calcularIdade(a.datanascimento);
+                const idadeStr = idade !== null ? ` (${idade}a)` : '';
+                const cortStr = a.cortesia ? ' [Cortesia]' : '';
+                return `• ${a.nomecompleto || a.nome}${idadeStr}${cortStr}`;
+              })
+              .join('\n');
         }
 
         body.push([
           { content: r.quartoCodigo, styles: { fontStyle: 'bold', halign: 'center', textColor: [5, 61, 30] } },
-          { content: `${formatarData(r.dataentrada)}\na\n${formatarData(r.datasaida)}`, styles: { halign: 'center' } },
+          {
+            content: `${formatarData(r.dataentrada)}\na\n${formatarData(r.datasaida)}`,
+            styles: { halign: 'center' },
+          },
           { content: hospedesTexto, styles: { halign: 'left' } },
           { content: String(r.qtdAdultos), styles: { halign: 'center', fontStyle: 'bold' } },
           { content: String(r.qtdCriancasMeia), styles: { halign: 'center', fontStyle: 'bold' } },
           { content: String(r.qtdCriancasGratis), styles: { halign: 'center' } },
-          { content: String(r.totalPessoas), styles: { halign: 'center', fontStyle: 'bold', textColor: [5, 61, 30] } }
+          {
+            content: String(r.totalPessoas),
+            styles: { halign: 'center', fontStyle: 'bold', textColor: [5, 61, 30] },
+          },
         ]);
       });
 
       autoTable(doc, {
         startY: 27,
         head: [colunas],
-        body: body,
+        body,
         foot: [
           [
-            { content: 'TOTAIS DE REFEIÇÃO / CONSUMO:', colSpan: 3, styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } },
-            { content: String(totaisGerais.adultos), styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } },
-            { content: String(totaisGerais.criancasMeia), styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } },
-            { content: String(totaisGerais.criancasGratis), styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } },
-            { content: String(totaisGerais.totalPessoas), styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } }
-          ]
+            {
+              content: 'TOTAIS DE REFEIÇÃO / CONSUMO:',
+              colSpan: 3,
+              styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+            {
+              content: String(totaisGerais.adultos),
+              styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+            {
+              content: String(totaisGerais.criancasMeia),
+              styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+            {
+              content: String(totaisGerais.criancasGratis),
+              styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+            {
+              content: String(totaisGerais.totalPessoas),
+              styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+          ],
         ],
         theme: 'grid',
         headStyles: {
@@ -657,14 +800,14 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           textColor: [255, 255, 255],
           fontSize: 7.5,
           fontStyle: 'bold',
-          halign: 'center'
+          halign: 'center',
         },
         styles: {
           fontSize: 7,
           cellPadding: 2,
           lineColor: [209, 213, 219],
           lineWidth: 0.15,
-          textColor: [25, 28, 29]
+          textColor: [25, 28, 29],
         },
         columnStyles: {
           0: { cellWidth: 18 },
@@ -673,15 +816,15 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           3: { cellWidth: 22 },
           4: { cellWidth: 24 },
           5: { cellWidth: 22 },
-          6: { cellWidth: 22 }
+          6: { cellWidth: 22 },
         },
-        margin: { top: 10, bottom: 12, left: 8, right: 8 }
+        margin: { top: 10, bottom: 12, left: 8, right: 8 },
       });
     } else {
       const colunas = ['Quarto', 'Hóspede Titular', 'Telefone', 'Total Reserva', 'Já Pago / Sinal', 'Saldo Pendente', 'Status'];
       const body: any[] = [];
 
-      reservasEnriquecidas.forEach(r => {
+      reservasEnriquecidas.forEach((r) => {
         const pagoIntegral = r.valorPago >= r.valorTotal && r.valorTotal > 0;
         const pagoParcial = r.valorPago > 0 && r.valorPago < r.valorTotal;
         const statusTexto = pagoIntegral ? 'PAGO' : pagoParcial ? '50% SINAL' : 'PENDENTE';
@@ -692,23 +835,46 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           { content: r.titularTelefone || '-', styles: { halign: 'center' } },
           { content: formatarMoeda(r.valorTotal), styles: { halign: 'right' } },
           { content: formatarMoeda(r.valorPago), styles: { halign: 'right', textColor: [4, 120, 87] } },
-          { content: formatarMoeda(r.saldoPendente), styles: { halign: 'right', fontStyle: 'bold', textColor: r.saldoPendente > 0 ? [186, 26, 26] : [6, 95, 70] } },
-          { content: statusTexto, styles: { halign: 'center', fontStyle: 'bold' } }
+          {
+            content: formatarMoeda(r.saldoPendente),
+            styles: {
+              halign: 'right',
+              fontStyle: 'bold',
+              textColor: r.saldoPendente > 0 ? [186, 26, 26] : [6, 95, 70],
+            },
+          },
+          { content: statusTexto, styles: { halign: 'center', fontStyle: 'bold' } },
         ]);
       });
 
       autoTable(doc, {
         startY: 27,
         head: [colunas],
-        body: body,
+        body,
         foot: [
           [
-            { content: 'TOTAIS FINANCEIROS CONSOLIDADOS:', colSpan: 3, styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } },
-            { content: formatarMoeda(totaisGerais.valorTotal), styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } },
-            { content: formatarMoeda(totaisGerais.valorPago), styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [134, 239, 172] } },
-            { content: formatarMoeda(totaisGerais.saldoPendente), styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [254, 205, 211] } },
-            { content: totaisGerais.saldoPendente > 0 ? 'A RECEBER' : 'QUITADO', styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] } }
-          ]
+            {
+              content: 'TOTAIS FINANCEIROS CONSOLIDADOS:',
+              colSpan: 3,
+              styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+            {
+              content: formatarMoeda(totaisGerais.valorTotal),
+              styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+            {
+              content: formatarMoeda(totaisGerais.valorPago),
+              styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [134, 239, 172] },
+            },
+            {
+              content: formatarMoeda(totaisGerais.saldoPendente),
+              styles: { halign: 'right', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [254, 205, 211] },
+            },
+            {
+              content: totaisGerais.saldoPendente > 0 ? 'A RECEBER' : 'QUITADO',
+              styles: { halign: 'center', fontStyle: 'bold', fillColor: [30, 70, 32], textColor: [255, 255, 255] },
+            },
+          ],
         ],
         theme: 'grid',
         headStyles: {
@@ -716,14 +882,14 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           textColor: [255, 255, 255],
           fontSize: 7.5,
           fontStyle: 'bold',
-          halign: 'center'
+          halign: 'center',
         },
         styles: {
           fontSize: 7,
           cellPadding: 2,
           lineColor: [209, 213, 219],
           lineWidth: 0.15,
-          textColor: [25, 28, 29]
+          textColor: [25, 28, 29],
         },
         columnStyles: {
           0: { cellWidth: 18 },
@@ -732,9 +898,9 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           3: { cellWidth: 28 },
           4: { cellWidth: 28 },
           5: { cellWidth: 28 },
-          6: { cellWidth: 24 }
+          6: { cellWidth: 24 },
         },
-        margin: { top: 10, bottom: 12, left: 8, right: 8 }
+        margin: { top: 10, bottom: 12, left: 8, right: 8 },
       });
     }
 
@@ -841,11 +1007,8 @@ export const PaginaRelatorioFazenda: React.FC = () => {
           <button
             type="button"
             onClick={handleCopiarWhatsApp}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all ${
-              copiadoWhatsApp
-                ? 'bg-emerald-700 text-white'
-                : 'bg-[#25D366] text-white hover:bg-[#20ba59]'
-            }`}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all ${copiadoWhatsApp ? 'bg-emerald-700 text-white' : 'bg-[#25D366] text-white hover:bg-[#20ba59]'
+              }`}
           >
             {copiadoWhatsApp ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             <span>{copiadoWhatsApp ? 'Copiado para WhatsApp!' : 'Copiar Resumo WhatsApp'}</span>
@@ -885,33 +1048,30 @@ export const PaginaRelatorioFazenda: React.FC = () => {
       <div className="flex border-b border-[#c1c9bf] gap-3 print:hidden overflow-x-auto">
         <button
           onClick={() => setAbaAtiva('QUARTOS')}
-          className={`pb-3 px-2 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            abaAtiva === 'QUARTOS'
+          className={`pb-3 px-2 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${abaAtiva === 'QUARTOS'
               ? 'border-[#053d1e] text-[#053d1e]'
               : 'border-transparent text-[#717971] hover:text-[#191c1d]'
-          }`}
+            }`}
         >
           <Building2 className="w-4 h-4" /> 1. Ocupação por Quarto (Blocos)
         </button>
 
         <button
           onClick={() => setAbaAtiva('REFEITORIO')}
-          className={`pb-3 px-2 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            abaAtiva === 'REFEITORIO'
+          className={`pb-3 px-2 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${abaAtiva === 'REFEITORIO'
               ? 'border-[#053d1e] text-[#053d1e]'
               : 'border-transparent text-[#717971] hover:text-[#191c1d]'
-          }`}
+            }`}
         >
           <Utensils className="w-4 h-4" /> 2. Relação Geral / Refeitório
         </button>
 
         <button
           onClick={() => setAbaAtiva('FINANCEIRO')}
-          className={`pb-3 px-2 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            abaAtiva === 'FINANCEIRO'
+          className={`pb-3 px-2 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${abaAtiva === 'FINANCEIRO'
               ? 'border-[#053d1e] text-[#053d1e]'
               : 'border-transparent text-[#717971] hover:text-[#191c1d]'
-          }`}
+            }`}
         >
           <DollarSign className="w-4 h-4" /> 3. Valores a Receber (Recepção)
         </button>
@@ -952,14 +1112,17 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                     <React.Fragment key={bloco}>
                       <tr className="bg-[#1E4620] text-white font-extrabold uppercase text-xs tracking-wider">
                         <td colSpan={4} className="py-2 px-3">
-                          {bloco} ({lista.filter(i => i.ocupado).length} Ocupados / {lista.length} Total)
+                          {bloco} ({lista.filter((i) => i.ocupado).length} Ocupados / {lista.length} Total)
                         </td>
                       </tr>
 
                       {lista.map((item, qIdx) => {
-                        const listaReservas = item.reservas && item.reservas.length > 0
-                          ? item.reservas
-                          : (item.reserva ? [item.reserva] : []);
+                        const listaReservas =
+                          item.reservas && item.reservas.length > 0
+                            ? item.reservas
+                            : item.reserva
+                              ? [item.reserva]
+                              : [];
 
                         if (listaReservas.length > 0) {
                           return (
@@ -1070,9 +1233,15 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                 <Info className="w-4 h-4 text-[#053d1e]" /> Regras de Ocupação do Refeitório (inclui cortesias):
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[#414941] text-[11px]">
-                <div><strong>Adultos (≥ 12 anos):</strong> Refeição integral (100%).</div>
-                <div><strong>Crianças (6 a 11 anos):</strong> Meia refeição (50%).</div>
-                <div><strong>Crianças (0 a 5 anos):</strong> Isentas / Grátis.</div>
+                <div>
+                  <strong>Adultos (≥ 12 anos):</strong> Refeição integral (100%).
+                </div>
+                <div>
+                  <strong>Crianças (6 a 11 anos):</strong> Meia refeição (50%).
+                </div>
+                <div>
+                  <strong>Crianças (0 a 5 anos):</strong> Isentas / Grátis.
+                </div>
               </div>
             </div>
 
@@ -1111,12 +1280,14 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                         </div>
                         {r.acompanhantes && r.acompanhantes.length > 0 && (
                           <div className="text-[11px] text-slate-600 mt-0.5">
-                            {r.acompanhantes.map((a: any) => {
-                              const idade = calcularIdade(a.datanascimento);
-                              const idadeStr = idade !== null ? ` (${idade}a)` : '';
-                              const cortStr = a.cortesia ? ' [Cortesia]' : '';
-                              return `${a.nomecompleto || a.nome}${idadeStr}${cortStr}`;
-                            }).join(', ')}
+                            {r.acompanhantes
+                              .map((a: any) => {
+                                const idade = calcularIdade(a.datanascimento);
+                                const idadeStr = idade !== null ? ` (${idade}a)` : '';
+                                const cortStr = a.cortesia ? ' [Cortesia]' : '';
+                                return `${a.nomecompleto || a.nome}${idadeStr}${cortStr}`;
+                              })
+                              .join(', ')}
                           </div>
                         )}
                       </td>
@@ -1154,15 +1325,9 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                       <td colSpan={3} className="py-3 px-3 uppercase tracking-wider text-right">
                         TOTAL GERAL PARA O REFEITÓRIO:
                       </td>
-                      <td className="py-3 px-3 text-center text-sm text-[#86efac]">
-                        {totaisGerais.adultos}
-                      </td>
-                      <td className="py-3 px-3 text-center text-sm text-amber-300">
-                        {totaisGerais.criancasMeia}
-                      </td>
-                      <td className="py-3 px-3 text-center text-sm text-slate-300">
-                        {totaisGerais.criancasGratis}
-                      </td>
+                      <td className="py-3 px-3 text-center text-sm text-[#86efac]">{totaisGerais.adultos}</td>
+                      <td className="py-3 px-3 text-center text-sm text-amber-300">{totaisGerais.criancasMeia}</td>
+                      <td className="py-3 px-3 text-center text-sm text-slate-300">{totaisGerais.criancasGratis}</td>
                       <td className="py-3 px-3 text-center text-base text-white bg-[#053d1e]">
                         {totaisGerais.totalPessoas}
                       </td>
@@ -1202,9 +1367,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                           {r.quartoCodigo}
                         </td>
 
-                        <td className="py-2 px-3 font-bold text-[#191c1d] border-r border-slate-200">
-                          {r.titularNome}
-                        </td>
+                        <td className="py-2 px-3 font-bold text-[#191c1d] border-r border-slate-200">{r.titularNome}</td>
 
                         <td className="py-2 px-3 text-center border-r border-slate-200">
                           {r.titularTelefone ? (
@@ -1230,20 +1393,22 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                           {formatarMoeda(r.valorPago)}
                         </td>
 
-                        <td className={`py-2 px-3 text-right font-bold border-r border-slate-200 ${
-                          r.saldoPendente > 0 ? 'text-[#ba1a1a]' : 'text-emerald-800'
-                        }`}>
+                        <td
+                          className={`py-2 px-3 text-right font-bold border-r border-slate-200 ${r.saldoPendente > 0 ? 'text-[#ba1a1a]' : 'text-emerald-800'
+                            }`}
+                        >
                           {formatarMoeda(r.saldoPendente)}
                         </td>
 
                         <td className="py-2 px-3 text-center">
-                          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                            pagoIntegral
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : pagoParcial
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-rose-100 text-rose-800'
-                          }`}>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${pagoIntegral
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : pagoParcial
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                          >
                             {pagoIntegral ? 'PAGO' : pagoParcial ? '50% SINAL' : 'PENDENTE'}
                           </span>
                         </td>
@@ -1266,9 +1431,7 @@ export const PaginaRelatorioFazenda: React.FC = () => {
                       <td colSpan={3} className="py-3 px-3 uppercase tracking-wider text-right">
                         TOTAIS FINANCEIROS CONSOLIDADOS:
                       </td>
-                      <td className="py-3 px-3 text-right text-sm">
-                        {formatarMoeda(totaisGerais.valorTotal)}
-                      </td>
+                      <td className="py-3 px-3 text-right text-sm">{formatarMoeda(totaisGerais.valorTotal)}</td>
                       <td className="py-3 px-3 text-right text-sm text-[#86efac]">
                         {formatarMoeda(totaisGerais.valorPago)}
                       </td>

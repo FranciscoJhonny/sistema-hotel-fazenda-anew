@@ -1,11 +1,12 @@
-import { apiCliente } from './apiCliente';
-import { CadastroFnrh, CadastroFnrhAcompanhante } from '../../tipos';
+import { CadastroFnrh } from '../../tipos';
 import { calcularIdadeNumerica } from '../../utilitarios/formatadores';
-import { ResultadoSupabase } from './types';
 import { montarUrlPublicaFnrh, obterOrigemAplicacao } from '../../utilitarios/urls';
+import { apiCliente } from './apiCliente';
+import { ResultadoSupabase } from './types';
 
 export interface IFnrhService {
   listarCadastrosFnrh(): Promise<ResultadoSupabase<CadastroFnrh[]>>;
+  obterCadastroFnrhPorId(cadastroId: number | string): Promise<ResultadoSupabase<CadastroFnrh>>;
   obterPorToken(token: string): Promise<ResultadoSupabase<CadastroFnrh>>;
   preencherFnrhPublica(token: string, dados: any): Promise<ResultadoSupabase<any>>;
   gerarNovoLinkFnrh(parametros?: any): Promise<any>;
@@ -40,90 +41,105 @@ export const gerarTokenAleatorio = (): string => {
   ).substring(0, 32);
 };
 
+const mapearCadastroFnrh = (c: any, tokenFallback?: string): CadastroFnrh => {
+  const titCortesia = Boolean(
+    c.titular_cortesia !== undefined ? c.titular_cortesia : (c.titularCortesia ?? false)
+  );
+
+  return {
+    ...c,
+    cadastroid: Number(c.cadastroid || c.cadastroId),
+    status: c.status,
+    token_acesso: c.token_acesso || c.tokenAcesso || tokenFallback || '',
+    token_expira_em: c.token_expira_em || c.tokenExpiraEm || '',
+    hospedeid: c.hospedeid || c.hospedeId ? Number(c.hospedeid || c.hospedeId) : null,
+    reservaid: c.reservaid || c.reservaId ? Number(c.reservaid || c.reservaId) : null,
+    nomecompleto: c.nomecompleto || c.nomeCompleto || '',
+    cpf: c.cpf || '',
+    rg: c.rg || '',
+    passaporte: c.passaporte || '',
+    datanascimento: c.datanascimento || c.dataNascimento || '',
+    nacionalidade: c.nacionalidade || 'Brasileira',
+    sexo: c.sexo || '',
+    telefone: c.telefone || '',
+    email: c.email || '',
+    endereco: c.endereco || '',
+    numero: c.numero || '',
+    cidade: c.cidade || '',
+    estado: c.estado || '',
+    cep: c.cep || '',
+    profissao: c.profissao || '',
+    proximodestino: c.proximodestino || c.proximoDestino || '',
+    ultimaprocedencia: c.ultimaprocedencia || c.ultimaProcedencia || '',
+    cpfresponsavelmenor: c.cpfresponsavelmenor || c.cpfResponsavelMenor || '',
+    dataentrada: c.dataentrada || c.dataEntrada || '',
+    horarioprevistochegada: c.horarioprevistochegada || c.horarioPrevistoChegada || '',
+    datasaida: c.datasaida || c.dataSaida || '',
+    horarioprevistasaida: c.horarioprevistasaida || c.horarioPrevistoSaida || '',
+    motivoviagem: c.motivoviagem || c.motivoViagem || '',
+    transporte: c.transporte || '',
+    placa: c.placa || '',
+    modelocor: c.modelocor || c.modeloCor || '',
+    numerohospedes: Number(c.numerohospedes || c.numeroHospedes || 1),
+    adultos: Number(c.adultos || 1),
+    criancas: Number(c.criancas || 0),
+    forma_pagamento: c.forma_pagamento || c.formaPagamento || '',
+    valor_sinal: Number(c.valor_sinal || c.valorSinal || 0),
+    comprovante_url: c.comprovante_url || c.comprovanteUrl || '',
+    pagamento_confirmado_em: c.pagamento_confirmado_em || c.pagamentoConfirmadoEm || '',
+    pagamento_confirmado_por:
+      c.pagamento_confirmado_por || c.pagamentoConfirmadoPor
+        ? Number(c.pagamento_confirmado_por || c.pagamentoConfirmadoPor)
+        : null,
+    alergias_restricoes: c.alergias_restricoes || c.alergiasRestricoes || '',
+    solicitacoes_especiais: c.solicitacoes_especiais || c.solicitacoesEspeciais || '',
+    titular_cortesia: titCortesia,
+    titularCortesia: titCortesia,
+    declaracao_aceita: Boolean(
+      c.declaracao_aceita !== undefined
+        ? c.declaracao_aceita
+        : c.declaracaoAceita !== undefined
+          ? c.declaracaoAceita
+          : c.declaracaoaceita
+    ),
+    data_declaracao: c.data_declaracao || c.dataDeclaracao || '',
+    assinatura_url: c.assinatura_url || c.assinaturaUrl || '',
+    datainclusao: c.datainclusao || c.dataInclusao || '',
+    dataoperacao: c.dataoperacao || c.dataOperacao || '',
+    usuariooperacao:
+      c.usuariooperacao || c.usuarioOperacao ? Number(c.usuariooperacao || c.usuarioOperacao) : undefined,
+    naturezaoperacao: c.naturezaoperacao || c.naturezaOperacao || 'INSERT',
+    acompanhantes: Array.isArray(c.acompanhantes)
+      ? c.acompanhantes.map((a: any) => ({
+        acompanhanteid: Number(a.acompanhanteid || a.acompanhanteId),
+        cadastroid: Number(a.cadastroid || a.cadastroId),
+        reservaid: a.reservaid || a.reservaId ? Number(a.reservaid || a.reservaId) : null,
+        nomecompleto: a.nomecompleto || a.nomeCompleto || '',
+        documento: a.documento || '',
+        datanascimento: a.datanascimento || a.dataNascimento || '',
+        menoridade: Boolean(a.menoridade),
+        cpfresponsavel: a.cpfresponsavel || a.cpfResponsavel || '',
+        autorizacao_url: a.autorizacao_url || a.autorizacaoUrl || '',
+        autorizacao_validada: Boolean(
+          a.autorizacao_validada !== undefined ? a.autorizacao_validada : a.autorizacaoValidada
+        ),
+        observacoes: a.observacoes || '',
+        cortesia: Boolean(a.cortesia ?? false),
+        datainclusao: a.datainclusao || a.dataInclusao || '',
+      }))
+      : [],
+  } as CadastroFnrh;
+};
+
 export class FnrhService {
   public static async listarCadastrosFnrh(): Promise<{ sucesso: boolean; dados: CadastroFnrh[]; erro?: string }> {
     try {
       const resApi = await apiCliente.get<any[]>('/api/fnrh/get-lista-fnrh');
       if (resApi.sucesso && Array.isArray(resApi.dados)) {
-        const resultado: any[] = resApi.dados.map((c: any) => {
-          const titCortesia = Boolean(
-            c.titular_cortesia !== undefined ? c.titular_cortesia : (c.titularCortesia ?? false)
-          );
-          return {
-            cadastroid: Number(c.cadastroid || c.cadastroId),
-            status: c.status,
-            token_acesso: c.token_acesso || c.tokenAcesso || '',
-            token_expira_em: c.token_expira_em || c.tokenExpiraEm || '',
-            hospedeid: (c.hospedeid || c.hospedeId) ? Number(c.hospedeid || c.hospedeId) : null,
-            reservaid: (c.reservaid || c.reservaId) ? Number(c.reservaid || c.reservaId) : null,
-            nomecompleto: c.nomecompleto || c.nomeCompleto || '',
-            cpf: c.cpf || '',
-            rg: c.rg || '',
-            passaporte: c.passaporte || '',
-            datanascimento: c.datanascimento || c.dataNascimento || '',
-            nacionalidade: c.nacionalidade || 'Brasileira',
-            sexo: c.sexo || '',
-            telefone: c.telefone || '',
-            email: c.email || '',
-            endereco: c.endereco || '',
-            numero: c.numero || '',
-            cidade: c.cidade || '',
-            estado: c.estado || '',
-            cep: c.cep || '',
-            profissao: c.profissao || '',
-            proximodestino: c.proximodestino || c.proximoDestino || '',
-            ultimaprocedencia: c.ultimaprocedencia || c.ultimaProcedencia || '',
-            cpfresponsavelmenor: c.cpfresponsavelmenor || c.cpfResponsavelMenor || '',
-            dataentrada: c.dataentrada || c.dataEntrada || '',
-            horarioprevistochegada: c.horarioprevistochegada || c.horarioPrevistoChegada || '',
-            datasaida: c.datasaida || c.dataSaida || '',
-            horarioprevistasaida: c.horarioprevistasaida || c.horarioPrevistoSaida || '',
-            motivoviagem: c.motivoviagem || c.motivoViagem || '',
-            transporte: c.transporte || '',
-            placa: c.placa || '',
-            modelocor: c.modelocor || c.modeloCor || '',
-            numerohospedes: Number(c.numerohospedes || c.numeroHospedes || 1),
-            adultos: Number(c.adultos || 1),
-            criancas: Number(c.criancas || 0),
-            forma_pagamento: c.forma_pagamento || c.formaPagamento || '',
-            valor_sinal: Number(c.valor_sinal || c.valorSinal || 0),
-            comprovante_url: c.comprovante_url || c.comprovanteUrl || '',
-            pagamento_confirmado_em: c.pagamento_confirmado_em || c.pagamentoConfirmadoEm || '',
-            pagamento_confirmado_por: (c.pagamento_confirmado_por || c.pagamentoConfirmadoPor)
-              ? Number(c.pagamento_confirmado_por || c.pagamentoConfirmadoPor)
-              : null,
-            alergias_restricoes: c.alergias_restricoes || c.alergiasRestricoes || '',
-            solicitacoes_especiais: c.solicitacoes_especiais || c.solicitacoesEspeciais || '',
-            titular_cortesia: titCortesia,
-            titularCortesia: titCortesia,
-            declaracao_aceita: Boolean(c.declaracao_aceita !== undefined ? c.declaracao_aceita : c.declaracaoAceita),
-            data_declaracao: c.data_declaracao || c.dataDeclaracao || '',
-            assinatura_url: c.assinatura_url || c.assinaturaUrl || '',
-            datainclusao: c.datainclusao || c.dataInclusao || '',
-            dataoperacao: c.dataoperacao || c.dataOperacao || '',
-            usuariooperacao: (c.usuariooperacao || c.usuarioOperacao) ? Number(c.usuariooperacao || c.usuarioOperacao) : undefined,
-            naturezaoperacao: c.naturezaoperacao || c.naturezaOperacao || 'INSERT',
-            acompanhantes: Array.isArray(c.acompanhantes)
-              ? c.acompanhantes.map((a: any) => ({
-                  acompanhanteid: Number(a.acompanhanteid || a.acompanhanteId),
-                  cadastroid: Number(a.cadastroid || a.cadastroId),
-                  reservaid: (a.reservaid || a.reservaId) ? Number(a.reservaid || a.reservaId) : null,
-                  nomecompleto: a.nomecompleto || a.nomeCompleto || '',
-                  documento: a.documento || '',
-                  datanascimento: a.datanascimento || a.dataNascimento || '',
-                  menoridade: Boolean(a.menoridade),
-                  cpfresponsavel: a.cpfresponsavel || a.cpfResponsavel || '',
-                  autorizacao_url: a.autorizacao_url || a.autorizacaoUrl || '',
-                  autorizacao_validada: Boolean(a.autorizacao_validada !== undefined ? a.autorizacao_validada : a.autorizacaoValidada),
-                  observacoes: a.observacoes || '',
-                  cortesia: Boolean(a.cortesia ?? false),
-                  datainclusao: a.datainclusao || a.dataInclusao || '',
-                }))
-              : [],
-          };
-        });
-
-        return { sucesso: true, dados: resultado as CadastroFnrh[] };
+        return {
+          sucesso: true,
+          dados: resApi.dados.map((c: any) => mapearCadastroFnrh(c)),
+        };
       }
 
       return {
@@ -141,81 +157,44 @@ export class FnrhService {
     }
   }
 
+  public static async obterCadastroFnrhPorId(
+    cadastroId: number | string
+  ): Promise<ResultadoSupabase<CadastroFnrh>> {
+    try {
+      const idNum = Number(cadastroId);
+      if (!idNum || idNum <= 0) {
+        return { sucesso: false, erro: 'ID do cadastro FNRH inválido.' };
+      }
+
+      const resApi = await apiCliente.get<any>(`/api/fnrh/get-fnrh/${idNum}`);
+      if (resApi.sucesso && resApi.dados) {
+        return {
+          sucesso: true,
+          dados: mapearCadastroFnrh(resApi.dados),
+        };
+      }
+
+      return {
+        sucesso: false,
+        erro: resApi.erro || 'Cadastro FNRH não encontrado na API .NET.',
+      };
+    } catch (e: any) {
+      console.error('[FnrhService] Erro ao buscar FNRH por ID:', e);
+      return {
+        sucesso: false,
+        erro: e?.message || 'Erro inesperado ao consultar FNRH por ID na API.',
+      };
+    }
+  }
+
   public static async obterPorToken(token: string): Promise<ResultadoSupabase<CadastroFnrh>> {
     try {
       const resApi = await apiCliente.get<any>(`/api/fnrh/get-fnrh-por-token/${encodeURIComponent(token)}`);
       if (resApi.sucesso && resApi.dados) {
-        const c = resApi.dados;
-        const titCortesia = Boolean(
-          c.titular_cortesia !== undefined ? c.titular_cortesia : (c.titularCortesia ?? false)
-        );
-        const cadastroMapeado: any = {
-          ...c,
-          cadastroid: Number(c.cadastroid || c.cadastroId),
-          status: c.status,
-          token_acesso: c.token_acesso || c.tokenAcesso || token,
-          token_expira_em: c.token_expira_em || c.tokenExpiraEm,
-          hospedeid: (c.hospedeid || c.hospedeId) ? Number(c.hospedeid || c.hospedeId) : null,
-          reservaid: (c.reservaid || c.reservaId) ? Number(c.reservaid || c.reservaId) : null,
-          nomecompleto: c.nomecompleto || c.nomeCompleto || '',
-          cpf: c.cpf || '',
-          rg: c.rg || '',
-          passaporte: c.passaporte || '',
-          datanascimento: c.datanascimento || c.dataNascimento || '',
-          nacionalidade: c.nacionalidade || 'Brasileira',
-          sexo: c.sexo || '',
-          telefone: c.telefone || '',
-          email: c.email || '',
-          endereco: c.endereco || '',
-          numero: c.numero || '',
-          cidade: c.cidade || '',
-          estado: c.estado || '',
-          cep: c.cep || '',
-          profissao: c.profissao || '',
-          proximodestino: c.proximodestino || c.proximoDestino || '',
-          ultimaprocedencia: c.ultimaprocedencia || c.ultimaProcedencia || '',
-          cpfresponsavelmenor: c.cpfresponsavelmenor || c.cpfResponsavelMenor || '',
-          dataentrada: c.dataentrada || c.dataEntrada || '',
-          horarioprevistochegada: c.horarioprevistochegada || c.horarioPrevistoChegada || '',
-          datasaida: c.datasaida || c.dataSaida || '',
-          horarioprevistasaida: c.horarioprevistasaida || c.horarioPrevistoSaida || '',
-          motivoviagem: c.motivoviagem || c.motivoViagem || '',
-          transporte: c.transporte || '',
-          placa: c.placa || '',
-          modelocor: c.modelocor || c.modeloCor || '',
-          numerohospedes: Number(c.numerohospedes || c.numeroHospedes || 1),
-          adultos: Number(c.adultos || 1),
-          criancas: Number(c.criancas || 0),
-          forma_pagamento: c.forma_pagamento || c.formaPagamento || '',
-          valor_sinal: Number(c.valor_sinal || c.valorSinal || 0),
-          comprovante_url: c.comprovante_url || c.comprovanteUrl || '',
-          pagamento_confirmado_em: c.pagamento_confirmado_em || c.pagamentoConfirmadoEm || '',
-          alergias_restricoes: c.alergias_restricoes || c.alergiasRestricoes || '',
-          solicitacoes_especiais: c.solicitacoes_especiais || c.solicitacoesEspeciais || '',
-          titular_cortesia: titCortesia,
-          titularCortesia: titCortesia,
-          declaracao_aceita: Boolean(c.declaracao_aceita !== undefined ? c.declaracao_aceita : (c.declaracaoAceita !== undefined ? c.declaracaoAceita : c.declaracaoaceita)),
-          data_declaracao: c.data_declaracao || c.dataDeclaracao || '',
-          assinatura_url: c.assinatura_url || c.assinaturaUrl || '',
-          acompanhantes: Array.isArray(c.acompanhantes)
-            ? c.acompanhantes.map((a: any) => ({
-                acompanhanteid: Number(a.acompanhanteid || a.acompanhanteId),
-                cadastroid: Number(a.cadastroid || a.cadastroId),
-                reservaid: (a.reservaid || a.reservaId) ? Number(a.reservaid || a.reservaId) : null,
-                nomecompleto: a.nomecompleto || a.nomeCompleto || '',
-                documento: a.documento || '',
-                datanascimento: a.datanascimento || a.dataNascimento || '',
-                menoridade: Boolean(a.menoridade),
-                cpfresponsavel: a.cpfresponsavel || a.cpfResponsavel || '',
-                autorizacao_url: a.autorizacao_url || a.autorizacaoUrl || '',
-                autorizacao_validada: Boolean(a.autorizacao_validada !== undefined ? a.autorizacao_validada : a.autorizacaoValidada),
-                observacoes: a.observacoes || '',
-                cortesia: Boolean(a.cortesia ?? false),
-                datainclusao: a.datainclusao || a.dataInclusao || '',
-              }))
-            : [],
+        return {
+          sucesso: true,
+          dados: mapearCadastroFnrh(resApi.dados, token),
         };
-        return { sucesso: true, dados: cadastroMapeado as CadastroFnrh };
       }
 
       return {
@@ -234,7 +213,7 @@ export class FnrhService {
       const acompanhantesFonte = dados?.p_acompanhantes || dados?.acompanhantes || fonte.acompanhantes || [];
 
       const payloadApi: Record<string, any> = {
-        nomeCompleto: fonte.nomecompleto !== undefined ? String(fonte.nomecompleto).trim() : (fonte.nomeCompleto || null),
+        nomeCompleto: fonte.nomecompleto !== undefined ? String(fonte.nomecompleto).trim() : fonte.nomeCompleto || null,
         cpf: fonte.cpf !== undefined ? String(fonte.cpf).trim() : null,
         rg: fonte.rg !== undefined ? String(fonte.rg).trim() : null,
         passaporte: fonte.passaporte !== undefined ? String(fonte.passaporte).trim() : null,
@@ -249,9 +228,16 @@ export class FnrhService {
         estado: fonte.estado !== undefined ? String(fonte.estado).trim() : null,
         cep: fonte.cep !== undefined ? String(fonte.cep).trim() : null,
         profissao: fonte.profissao !== undefined ? String(fonte.profissao).trim() : null,
-        proximoDestino: fonte.proximodestino !== undefined ? String(fonte.proximodestino).trim() : (fonte.proximoDestino || null),
-        ultimaProcedencia: fonte.ultimaprocedencia !== undefined ? String(fonte.ultimaprocedencia).trim() : (fonte.ultimaProcedencia || null),
-        cpfResponsavelMenor: fonte.cpfresponsavelmenor !== undefined ? String(fonte.cpfresponsavelmenor).trim() : (fonte.cpfResponsavelMenor || null),
+        proximoDestino:
+          fonte.proximodestino !== undefined ? String(fonte.proximodestino).trim() : fonte.proximoDestino || null,
+        ultimaProcedencia:
+          fonte.ultimaprocedencia !== undefined
+            ? String(fonte.ultimaprocedencia).trim()
+            : fonte.ultimaProcedencia || null,
+        cpfResponsavelMenor:
+          fonte.cpfresponsavelmenor !== undefined
+            ? String(fonte.cpfresponsavelmenor).trim()
+            : fonte.cpfResponsavelMenor || null,
         dataEntrada: fonte.dataentrada || fonte.dataEntrada || null,
         horarioPrevistoChegada: fonte.horarioprevistochegada || fonte.horarioPrevistoChegada || null,
         dataSaida: fonte.datasaida || fonte.dataSaida || null,
@@ -259,37 +245,47 @@ export class FnrhService {
         motivoViagem: fonte.motivoviagem || fonte.motivoViagem || null,
         transporte: fonte.transporte || null,
         placa: fonte.placa !== undefined ? String(fonte.placa).trim() : null,
-        modeloCor: fonte.modelocor !== undefined ? String(fonte.modelocor).trim() : (fonte.modeloCor || null),
+        modeloCor: fonte.modelocor !== undefined ? String(fonte.modelocor).trim() : fonte.modeloCor || null,
         numeroHospedes: Number(fonte.numerohospedes || fonte.numeroHospedes || 1),
         adultos: Number(fonte.adultos || 1),
         criancas: Number(fonte.criancas || 0),
         formaPagamento: fonte.forma_pagamento || fonte.formaPagamento || null,
         valorSinal: Number(fonte.valor_sinal || fonte.valorSinal || 0),
         comprovanteUrl: fonte.comprovante_url || fonte.comprovanteUrl || null,
-        alergiasRestricoes: fonte.alergias_restricoes !== undefined ? String(fonte.alergias_restricoes).trim() : (fonte.alergiasRestricoes || null),
-        solicitacoesEspeciais: fonte.solicitacoes_especiais !== undefined ? String(fonte.solicitacoes_especiais).trim() : (fonte.solicitacoesEspeciais || null),
-        declaracaoAceita: Boolean(fonte.declaracao_aceita !== undefined ? fonte.declaracao_aceita : fonte.declaracaoAceita),
+        alergiasRestricoes:
+          fonte.alergias_restricoes !== undefined
+            ? String(fonte.alergias_restricoes).trim()
+            : fonte.alergiasRestricoes || null,
+        solicitacoesEspeciais:
+          fonte.solicitacoes_especiais !== undefined
+            ? String(fonte.solicitacoes_especiais).trim()
+            : fonte.solicitacoesEspeciais || null,
+        declaracaoAceita: Boolean(
+          fonte.declaracao_aceita !== undefined ? fonte.declaracao_aceita : fonte.declaracaoAceita
+        ),
         dataDeclaracao: fonte.data_declaracao || fonte.dataDeclaracao || new Date().toISOString(),
         assinaturaUrl: fonte.assinatura_url || fonte.assinaturaUrl || null,
         acompanhantes: Array.isArray(acompanhantesFonte)
           ? acompanhantesFonte.map((a: any) => {
-              let menoridade = Boolean(a.menoridade);
-              const dtNasc = a.datanascimento || a.dataNascimento;
-              if (dtNasc) {
-                menoridade = calcularIdadeNumerica(dtNasc) < 18;
-              }
-              return {
-                nomeCompleto: a.nomecompleto?.trim() || a.nomeCompleto?.trim() || '',
-                documento: a.documento?.trim() || null,
-                dataNascimento: dtNasc || null,
-                menoridade,
-                cpfResponsavel: a.cpfresponsavel?.trim() || a.cpfResponsavel?.trim() || null,
-                autorizacaoUrl: a.autorizacao_url || a.autorizacaoUrl || null,
-                autorizacaoValidada: Boolean(a.autorizacao_validada !== undefined ? a.autorizacao_validada : a.autorizacaoValidada),
-                observacoes: a.observacoes?.trim() || null,
-                cortesia: Boolean(a.cortesia ?? false),
-              };
-            })
+            let menoridade = Boolean(a.menoridade);
+            const dtNasc = a.datanascimento || a.dataNascimento;
+            if (dtNasc) {
+              menoridade = calcularIdadeNumerica(dtNasc) < 18;
+            }
+            return {
+              nomeCompleto: a.nomecompleto?.trim() || a.nomeCompleto?.trim() || '',
+              documento: a.documento?.trim() || null,
+              dataNascimento: dtNasc || null,
+              menoridade,
+              cpfResponsavel: a.cpfresponsavel?.trim() || a.cpfResponsavel?.trim() || null,
+              autorizacaoUrl: a.autorizacao_url || a.autorizacaoUrl || null,
+              autorizacaoValidada: Boolean(
+                a.autorizacao_validada !== undefined ? a.autorizacao_validada : a.autorizacaoValidada
+              ),
+              observacoes: a.observacoes?.trim() || null,
+              cortesia: Boolean(a.cortesia ?? false),
+            };
+          })
           : [],
       };
 
@@ -375,7 +371,10 @@ export class FnrhService {
         return {
           sucesso: true,
           mensagem: resApi.mensagem || 'Sinal confirmado com sucesso! Cadastro liberado para efetivação da reserva.',
-          hospedeId: (resApi.dados?.hospedeid || resApi.dados?.hospedeId) ? Number(resApi.dados.hospedeid || resApi.dados.hospedeId) : undefined,
+          hospedeId:
+            resApi.dados?.hospedeid || resApi.dados?.hospedeId
+              ? Number(resApi.dados.hospedeid || resApi.dados.hospedeId)
+              : undefined,
         };
       }
 
@@ -392,7 +391,10 @@ export class FnrhService {
     }
   }
 
-  public static async cancelarCadastroFnrh(cadastroid: number, usuarioId?: number | string): Promise<{ sucesso: boolean; mensagem: string }> {
+  public static async cancelarCadastroFnrh(
+    cadastroid: number,
+    usuarioId?: number | string
+  ): Promise<{ sucesso: boolean; mensagem: string }> {
     try {
       const params = usuarioId ? { usuarioId } : undefined;
       const resApi = await apiCliente.patch(`/api/fnrh/cancelar-fnrh/${cadastroid}`, params);
@@ -516,7 +518,8 @@ export class FnrhService {
         valorSinal: Number(dados.valor_sinal || 0),
         comprovanteUrl: dados.comprovante_url || null,
         alergiasRestricoes: dados.alergias_restricoes !== undefined ? String(dados.alergias_restricoes).trim() : null,
-        solicitacoesEspeciais: dados.solicitacoes_especiais !== undefined ? String(dados.solicitacoes_especiais).trim() : null,
+        solicitacoesEspeciais:
+          dados.solicitacoes_especiais !== undefined ? String(dados.solicitacoes_especiais).trim() : null,
         titularCortesia: titularCortesiaFlag,
         declaracaoAceita: Boolean(dados.declaracao_aceita),
         dataDeclaracao: dados.data_declaracao || null,
@@ -566,6 +569,10 @@ export class FnrhService {
 
   public async listarCadastrosFnrh(): Promise<ResultadoSupabase<CadastroFnrh[]>> {
     return FnrhService.listarCadastrosFnrh();
+  }
+
+  public async obterCadastroFnrhPorId(cadastroId: number | string): Promise<ResultadoSupabase<CadastroFnrh>> {
+    return FnrhService.obterCadastroFnrhPorId(cadastroId);
   }
 
   public async obterPorToken(token: string): Promise<ResultadoSupabase<CadastroFnrh>> {

@@ -1,8 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, LoaderCircle, Plus, Trash2, ShieldCheck, Lock, Phone, X } from 'lucide-react';
-import { fnrhService } from '../servicos/api';
+import { AlertCircle, CheckCircle2, LoaderCircle, Lock, Phone, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import { LogoHotel } from '../componentes/comuns/LogoHotel';
-import { aplicarMascaraCpf, aplicarMascaraTelefone, formatarCep, formatarParaInputDate, formatarParaInputTime } from '../utilitarios/formatadores';
+import { fnrhService } from '../servicos/api';
+import {
+  aplicarMascaraCpf,
+  aplicarMascaraTelefone,
+  formatarCep,
+  formatarParaInputDate,
+  formatarParaInputTime,
+} from '../utilitarios/formatadores';
 
 type Acompanhante = {
   nomecompleto: string;
@@ -15,7 +21,6 @@ type Acompanhante = {
 
 type DadosFnrh = Record<string, string | number | boolean>;
 
-// Helper universal para ler tanto camelCase (.NET) quanto lowercase (Supabase)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -76,10 +81,18 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
   const [jaEnviado, setJaEnviado] = useState(false);
   const [nomeHospedeEnviado, setNomeHospedeEnviado] = useState('');
 
+  // Controle de cache e cancelamento para consulta de CEP
+  const cepAbortRef = useRef(null as AbortController | null);
+  const cepCacheRef = useRef(new Map<string, { logradouro: string; localidade: string; uf: string }>());
+
   useEffect(() => {
+    let ativo = true;
+
     const carregar = async () => {
       try {
         const resultado = await fnrhService.obterPorToken(token);
+        if (!ativo) return;
+
         if (!resultado.sucesso || !resultado.dados) {
           setErro(resultado.erro || 'Link inválido ou expirado.');
           setCarregando(false);
@@ -181,13 +194,55 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
           })
         );
       } catch (err: any) {
-        setErro(err?.message || 'Erro ao carregar cadastro.');
+        if (ativo) setErro(err?.message || 'Erro ao carregar cadastro.');
       } finally {
-        setCarregando(false);
+        if (ativo) setCarregando(false);
       }
     };
+
     carregar();
+
+    return () => {
+      ativo = false;
+      cepAbortRef.current?.abort();
+    };
   }, [token]);
+
+  const consultarCepComCache = (digitos: string) => {
+    const emCache = cepCacheRef.current.get(digitos);
+    if (emCache) {
+      setDados((atual) => ({
+        ...atual,
+        endereco: atual.endereco || emCache.logradouro,
+        cidade: atual.cidade || emCache.localidade,
+        estado: atual.estado || emCache.uf,
+      }));
+      return;
+    }
+
+    cepAbortRef.current?.abort();
+    const controller = new AbortController();
+    cepAbortRef.current = controller;
+
+    fetch(`https://viacep.com.br/ws/${digitos}/json/`, { signal: controller.signal })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data || data.erro) return;
+        const info = {
+          logradouro: data.logradouro || '',
+          localidade: data.localidade || '',
+          uf: data.uf || '',
+        };
+        cepCacheRef.current.set(digitos, info);
+        setDados((atual) => ({
+          ...atual,
+          endereco: atual.endereco || info.logradouro,
+          cidade: atual.cidade || info.localidade,
+          estado: atual.estado || info.uf,
+        }));
+      })
+      .catch(() => { });
+  };
 
   const alterar = (campo: string, valor: string | number | boolean) => {
     let novoValor = valor;
@@ -202,19 +257,7 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
       novoValor = formatarCep(String(valor));
       const digitos = String(novoValor).replace(/\D/g, '');
       if (digitos.length === 8) {
-        fetch(`https://viacep.com.br/ws/${digitos}/json/`)
-          .then((r) => r.json())
-          .then((data) => {
-            if (!data.erro) {
-              setDados((atual) => ({
-                ...atual,
-                endereco: atual.endereco || data.logradouro || '',
-                cidade: atual.cidade || data.localidade || '',
-                estado: atual.estado || data.uf || '',
-              }));
-            }
-          })
-          .catch(() => {});
+        consultarCepComCache(digitos);
       }
     }
     setDados((atual) => ({ ...atual, [campo]: novoValor }));
@@ -236,6 +279,8 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
 
   const salvar = async (evento: React.FormEvent) => {
     evento.preventDefault();
+    if (salvando) return;
+
     setErro(null);
     setModalErro(null);
 
@@ -291,16 +336,21 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
     }));
 
     setSalvando(true);
-    const resultado = await fnrhService.preencherFnrhPublica(token, {
-      ...dadosParaSalvar,
-      acompanhantes: acompanhantesParaSalvar,
-    });
-    setSalvando(false);
+    try {
+      const resultado = await fnrhService.preencherFnrhPublica(token, {
+        ...dadosParaSalvar,
+        acompanhantes: acompanhantesParaSalvar,
+      });
 
-    if (!resultado.sucesso) {
-      setModalErro(resultado.erro || 'Ocorreu um erro ao salvar seu cadastro. Tente novamente.');
-    } else {
-      setEnviado(true);
+      if (!resultado.sucesso) {
+        setModalErro(resultado.erro || 'Ocorreu um erro ao salvar seu cadastro. Tente novamente.');
+      } else {
+        setEnviado(true);
+      }
+    } catch (err: any) {
+      setModalErro(err?.message || 'Erro de comunicação ao enviar o cadastro. Tente novamente.');
+    } finally {
+      setSalvando(false);
     }
   };
 
@@ -337,18 +387,18 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
             Ficha Cadastral Já Enviada
           </span>
 
-          <h1 className="mt-3 font-['Manrope'] text-2xl font-bold text-[#191c1d]">
-            Link Já Utilizado
-          </h1>
+          <h1 className="mt-3 font-['Manrope'] text-2xl font-bold text-[#191c1d]">Link Já Utilizado</h1>
 
           <p className="mt-3 text-sm text-[#414941] leading-relaxed">
             {nomeHospedeEnviado ? (
               <>
-                A ficha de registro FNRH do titular <strong>{nomeHospedeEnviado}</strong> já foi preenchida e recebida com sucesso pela equipe do <strong>Hotel Fazenda Anew</strong>.
+                A ficha de registro FNRH do titular <strong>{nomeHospedeEnviado}</strong> já foi preenchida e recebida
+                com sucesso pela equipe do <strong>Hotel Fazenda Anew</strong>.
               </>
             ) : (
               <>
-                Os dados desta ficha FNRH já foram preenchidos e enviados com sucesso ao <strong>Hotel Fazenda Anew</strong>.
+                Os dados desta ficha FNRH já foram preenchidos e enviados com sucesso ao{' '}
+                <strong>Hotel Fazenda Anew</strong>.
               </>
             )}
           </p>
@@ -358,7 +408,8 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
               <Lock className="w-3.5 h-3.5 text-slate-600" /> Proteção de Dados (LGPD):
             </p>
             <p className="leading-relaxed">
-              Por motivos de segurança e privacidade dos hóspedes, as informações pessoais não são mais exibidas publicamente neste link e o formulário não aceita novas alterações.
+              Por motivos de segurança e privacidade dos hóspedes, as informações pessoais não são mais exibidas
+              publicamente neste link e o formulário não aceita novas alterações.
             </p>
           </div>
 
@@ -390,7 +441,8 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
           </div>
           <h1 className="font-['Manrope'] text-2xl font-bold text-[#053d1e]">Cadastro Enviado com Sucesso!</h1>
           <p className="mt-3 text-sm text-[#414941] leading-relaxed">
-            Seus dados foram registrados com segurança no sistema do Hotel Fazenda Anew. A confirmação do pagamento do sinal será acompanhada pela nossa equipe.
+            Seus dados foram registrados com segurança no sistema do Hotel Fazenda Anew. A confirmação do pagamento do
+            sinal será acompanhada pela nossa equipe.
           </p>
 
           <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs text-emerald-950 text-left">
@@ -398,7 +450,8 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
               <ShieldCheck className="w-4 h-4 text-emerald-700" /> Link de Uso Único Finalizado:
             </p>
             <p className="leading-relaxed text-emerald-800">
-              Em conformidade com a LGPD, o preenchimento deste link foi finalizado e seus dados pessoais foram protegidos contra reaberturas.
+              Em conformidade com a LGPD, o preenchimento deste link foi finalizado e seus dados pessoais foram
+              protegidos contra reaberturas.
             </p>
           </div>
         </div>
@@ -639,13 +692,9 @@ export const PaginaCadastroFnrh: React.FC<{ token: string }> = ({ token }) => {
               <AlertCircle className="h-8 w-8" />
             </div>
 
-            <h3 className="font-['Manrope'] text-base font-bold text-slate-900">
-              Atenção
-            </h3>
+            <h3 className="font-['Manrope'] text-base font-bold text-slate-900">Atenção</h3>
 
-            <p className="mt-2 text-xs font-medium text-slate-600 leading-relaxed">
-              {modalErro}
-            </p>
+            <p className="mt-2 text-xs font-medium text-slate-600 leading-relaxed">{modalErro}</p>
 
             <div className="mt-5 flex justify-center">
               <button

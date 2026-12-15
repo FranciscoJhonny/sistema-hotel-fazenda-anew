@@ -1,23 +1,23 @@
-import React, { useState } from 'react';
 import {
-  X,
-  Link as LinkIcon,
-  Copy,
-  Check,
-  Send,
+  AlertCircle,
   Calendar,
-  User,
-  Phone,
+  Check,
   Clock,
-  Sparkles,
+  Copy,
+  Link as LinkIcon,
   LoaderCircle,
-  AlertCircle
+  Phone,
+  Send,
+  Sparkles,
+  User,
+  X,
 } from 'lucide-react';
+import React, { useState } from 'react';
+import { useHotel } from '../../contextos/ContextoHotel';
 import { FnrhService } from '../../servicos/api';
 import { CadastroFnrh } from '../../tipos';
-import { useHotel } from '../../contextos/ContextoHotel';
 import { aplicarMascaraTelefone } from '../../utilitarios/formatadores';
-import { montarUrlPublicaFnrh, montarMensagemWhatsappFnrh } from '../../utilitarios/urls';
+import { montarMensagemWhatsappFnrh, montarUrlPublicaFnrh } from '../../utilitarios/urls';
 import { Validate } from '../../utilitarios/validate';
 
 interface ModalGerarLinkFnrhProps {
@@ -33,7 +33,6 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
 }) => {
   const { usuarioAtual } = useHotel();
 
-  // Campos do formulário de geração
   const [nome, setNome] = useState('');
   const [telefone, setTelefone] = useState('');
   const [email, setEmail] = useState('');
@@ -43,7 +42,6 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
   const [criancas, setCriancas] = useState(0);
   const [observacoes, setObservacoes] = useState('');
 
-  // Estados de controle
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [linkGerado, setLinkGerado] = useState<string | null>(null);
@@ -89,7 +87,7 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
         nomeCampoInicio: 'Previsão de Entrada',
         nomeCampoFim: 'Previsão de Saída',
       });
-      setErro(check.valido ? null : (check.mensagem || 'Período inválido.'));
+      setErro(check.valido ? null : check.mensagem || 'Período inválido.');
     } else {
       setErro(null);
     }
@@ -97,8 +95,8 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
 
   const handleGerarLink = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (carregando) return;
 
-    // Valida período usando a classe centralizada Validate
     const validacaoDatas = Validate.periodoDatas(dataEntrada, dataSaida, {
       permitirMesmoDia: true,
       exigirAmbas: false,
@@ -126,30 +124,34 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
     setCarregando(true);
     setErro(null);
 
-    const nomeFormatado = nome.trim().toUpperCase();
+    try {
+      const nomeFormatado = nome.trim().toUpperCase();
 
-    const res = await FnrhService.gerarNovoLinkFnrh({
-      nomecompleto: nomeFormatado,
-      telefone,
-      email,
-      dataentrada: dataEntrada || undefined,
-      datasaida: dataSaida || undefined,
-      adultos: Number(adultos) || 1,
-      criancas: Number(criancas) || 0,
-      solicitacoes_especiais: observacoes,
-      usuarioId: usuarioAtual?.usuarioid,
-    });
+      const res = await FnrhService.gerarNovoLinkFnrh({
+        nomecompleto: nomeFormatado,
+        telefone,
+        email,
+        dataentrada: dataEntrada || undefined,
+        datasaida: dataSaida || undefined,
+        adultos: Number(adultos) || 1,
+        criancas: Number(criancas) || 0,
+        solicitacoes_especiais: observacoes,
+        usuarioId: usuarioAtual?.usuarioid,
+      });
 
-    setCarregando(false);
+      if (!res.sucesso || !res.cadastro || !res.linkPublico) {
+        setErro(res.erro || 'Erro ao gerar o link. Tente novamente.');
+        return;
+      }
 
-    if (!res.sucesso || !res.cadastro || !res.linkPublico) {
-      setErro(res.erro || 'Erro ao gerar o link. Tente novamente.');
-      return;
+      const urlCompleta = montarUrlPublicaFnrh(res.linkPublico || res.cadastro.token_acesso);
+      setLinkGerado(urlCompleta);
+      onLinkCriado(res.cadastro);
+    } catch (err: any) {
+      setErro(err?.message || 'Erro de comunicação ao gerar o link.');
+    } finally {
+      setCarregando(false);
     }
-
-    const urlCompleta = montarUrlPublicaFnrh(res.linkPublico || res.cadastro.token_acesso);
-    setLinkGerado(urlCompleta);
-    onLinkCriado(res.cadastro);
   };
 
   const handleCopiarLink = async () => {
@@ -185,7 +187,6 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
       <div className="relative w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-[#c1c9bf] overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200">
-        
         {/* Cabeçalho */}
         <div className="bg-[#053d1e] px-6 py-5 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -204,8 +205,9 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={fecharEresetar}
-            className="text-white/70 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+            className="text-white/70 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -221,21 +223,17 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
           )}
 
           {linkGerado ? (
-            /* Tela de Link Criado / Sucesso */
             <div className="space-y-5">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-center">
                 <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-[#053d1e]">
                   <Sparkles className="h-6 w-6 text-emerald-700" />
                 </div>
-                <h3 className="font-['Manrope'] font-bold text-emerald-950 text-base">
-                  Link pronto para envio!
-                </h3>
+                <h3 className="font-['Manrope'] font-bold text-emerald-950 text-base">Link pronto para envio!</h3>
                 <p className="mt-1 text-xs text-emerald-800">
                   O cliente poderá abrir em qualquer smartphone ou computador para preencher a ficha.
                 </p>
               </div>
 
-              {/* Caixa com a URL Dinâmica */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Link Público (URL Dinâmica)
@@ -250,11 +248,8 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                   <button
                     type="button"
                     onClick={handleCopiarLink}
-                    className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
-                      copiado
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-[#053d1e] text-white hover:bg-[#043017]'
-                    }`}
+                    className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${copiado ? 'bg-emerald-600 text-white' : 'bg-[#053d1e] text-white hover:bg-[#043017]'
+                      }`}
                   >
                     {copiado ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     {copiado ? 'Copiado!' : 'Copiar'}
@@ -262,12 +257,11 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 </div>
               </div>
 
-              {/* Ações de Compartilhamento */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                 <button
                   type="button"
                   onClick={handleEnviarWhatsApp}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-xs font-bold text-white shadow-xs hover:bg-[#20ba59] transition-colors"
+                  className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-xs font-bold text-white shadow-xs hover:bg-[#20ba59] transition-colors cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                   Enviar via WhatsApp
@@ -276,21 +270,28 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 <button
                   type="button"
                   onClick={handleCopiarLink}
-                  className="flex items-center justify-center gap-2 rounded-xl border border-[#c1c9bf] bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+                  className="flex items-center justify-center gap-2 rounded-xl border border-[#c1c9bf] bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   <Copy className="w-4 h-4 text-slate-500" />
                   {copiado ? 'Link Copiado!' : 'Copiar Apenas o Link'}
                 </button>
               </div>
 
-              {/* Informações complementares */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600 space-y-1.5">
                 <div className="flex items-center gap-2 font-medium text-slate-700">
                   <Clock className="w-3.5 h-3.5 text-slate-500" />
                   <span>Validade do Link: 7 dias a partir de agora</span>
                 </div>
-                {nome && <p>• <span className="font-semibold">Hóspede previsto:</span> {nome.toUpperCase()}</p>}
-                {telefone && <p>• <span className="font-semibold">WhatsApp:</span> {telefone}</p>}
+                {nome && (
+                  <p>
+                    • <span className="font-semibold">Hóspede previsto:</span> {nome.toUpperCase()}
+                  </p>
+                )}
+                {telefone && (
+                  <p>
+                    • <span className="font-semibold">WhatsApp:</span> {telefone}
+                  </p>
+                )}
                 {(dataEntrada || dataSaida) && (
                   <p>
                     • <span className="font-semibold">Período:</span> {dataEntrada || '--'} até {dataSaida || '--'}
@@ -298,32 +299,30 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 )}
               </div>
 
-              {/* Botões do Rodapé */}
               <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={limparFormulario}
-                  className="text-xs font-bold text-[#053d1e] hover:underline"
+                  className="text-xs font-bold text-[#053d1e] hover:underline cursor-pointer"
                 >
                   + Gerar Outro Link
                 </button>
                 <button
                   type="button"
                   onClick={fecharEresetar}
-                  className="rounded-xl bg-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-300"
+                  className="rounded-xl bg-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-300 cursor-pointer"
                 >
                   Fechar
                 </button>
               </div>
             </div>
           ) : (
-            /* Formulário de Criação */
             <form onSubmit={handleGerarLink} className="space-y-4">
               <p className="text-xs text-slate-500">
-                Você pode gerar o link rapidamente agora. Os campos abaixo são <strong>opcionais</strong> e servem para identificar o atendimento ou já adiantar dados do cliente:
+                Você pode gerar o link rapidamente agora. Os campos abaixo são <strong>opcionais</strong> e servem para
+                identificar o atendimento ou já adiantar dados do cliente:
               </p>
 
-              {/* Dados do Interessado */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -360,7 +359,6 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 </div>
               </div>
 
-              {/* Datas previstas */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -388,22 +386,18 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                       min={dataEntrada || undefined}
                       value={dataSaida}
                       onChange={(e) => handleAlterarDataSaida(e.target.value)}
-                      className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${
-                        erro && dataEntrada && dataSaida && dataEntrada > dataSaida
+                      className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${erro && dataEntrada && dataSaida && dataEntrada > dataSaida
                           ? 'border-red-400 focus:border-red-600 bg-red-50/30'
                           : 'border-[#c1c9bf] focus:border-[#053d1e]'
-                      }`}
+                        }`}
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Hóspedes */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Adultos
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Adultos</label>
                   <input
                     type="number"
                     min="1"
@@ -414,9 +408,7 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Crianças
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Crianças</label>
                   <input
                     type="number"
                     min="0"
@@ -427,9 +419,7 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 </div>
 
                 <div className="col-span-2 sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    E-mail (opcional)
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">E-mail (opcional)</label>
                   <input
                     type="email"
                     placeholder="cliente@email.com"
@@ -440,7 +430,6 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 </div>
               </div>
 
-              {/* Observações / Anotações */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Observações Internas / Solicitações (opcional)
@@ -454,19 +443,18 @@ export const ModalGerarLinkFnrh: React.FC<ModalGerarLinkFnrhProps> = ({
                 />
               </div>
 
-              {/* Botões do Rodapé */}
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={fecharEresetar}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors"
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={carregando}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#053d1e] text-xs font-bold text-white hover:bg-[#043017] transition-all disabled:opacity-50"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#053d1e] text-xs font-bold text-white hover:bg-[#043017] transition-all disabled:opacity-50 cursor-pointer"
                 >
                   {carregando ? (
                     <>

@@ -1,4 +1,3 @@
-import React, { useState, useMemo, useEffect } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -10,16 +9,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useHotel } from '../contextos/ContextoHotel';
-import { CategoriaProduto, Produto } from '../tipos';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ModalConfirmacao } from '../componentes/comuns/ModalConfirmacao';
+import { useHotel } from '../contextos/ContextoHotel';
+import { CategoriaProduto } from '../tipos';
 import {
-  formatarMoeda,
   aplicarMascaraMoeda,
   desformatarMoeda,
+  formatarMoeda,
 } from '../utilitarios/formatadores';
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (PostgreSQL)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -53,10 +52,8 @@ export const PaginaProdutos: React.FC = () => {
   const [erro, setErro] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
 
-  // Estado da paginação
   const [paginaAtual, setPaginaAtual] = useState(1);
 
-  // Normalização da lista de produtos para suportar ambos os formatos (.NET e PostgreSQL)
   const produtosNormalizados = useMemo(() => {
     return (produtos || []).map((p: any) => ({
       ...p,
@@ -70,21 +67,30 @@ export const PaginaProdutos: React.FC = () => {
   }, [produtos]);
 
   const filtrados = useMemo(() => {
-    return produtosNormalizados.filter(
-      (produto) =>
-        (categoria === 'TODAS' || produto.categoria === categoria) &&
-        produto.nome.toLowerCase().includes(busca.toLowerCase())
-    );
+    const termo = busca.toLowerCase().trim();
+    return produtosNormalizados.filter((produto) => {
+      if (categoria !== 'TODAS' && produto.categoria !== categoria) return false;
+      if (!termo) return true;
+      return (
+        produto.nome.toLowerCase().includes(termo) ||
+        produto.descricao.toLowerCase().includes(termo)
+      );
+    });
   }, [produtosNormalizados, categoria, busca]);
 
-  // Reseta para a página 1 ao filtrar ou buscar
   useEffect(() => {
     setPaginaAtual(1);
   }, [busca, categoria]);
 
-  // Cálculos de paginação
   const totalItens = filtrados.length;
   const totalPaginas = Math.max(1, Math.ceil(totalItens / ITENS_POR_PAGINA));
+
+  useEffect(() => {
+    if (paginaAtual > totalPaginas) {
+      setPaginaAtual(totalPaginas);
+    }
+  }, [totalPaginas, paginaAtual]);
+
   const indiceInicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
   const indiceFim = Math.min(indiceInicio + ITENS_POR_PAGINA, totalItens);
   const produtosPaginados = useMemo(() => {
@@ -106,7 +112,7 @@ export const PaginaProdutos: React.FC = () => {
       nome: getVal(produto, 'nome', 'nome') || '',
       descricao: getVal(produto, 'descricao', 'descricao') || '',
       categoria: (getVal(produto, 'categoria', 'categoria') as CategoriaProduto) || 'LOJINHA',
-      preco: preco,
+      preco,
       estoque: Number(getVal(produto, 'estoque', 'estoque') || 0),
     });
     setPrecoTexto(preco > 0 ? aplicarMascaraMoeda(preco) : '');
@@ -208,7 +214,7 @@ export const PaginaProdutos: React.FC = () => {
           <input
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por nome..."
+            placeholder="Buscar por nome ou descrição..."
             className="w-full pl-9 p-2 text-xs border border-[#c1c9bf] rounded-lg outline-none focus:border-[#053d1e]"
           />
         </div>
@@ -251,19 +257,18 @@ export const PaginaProdutos: React.FC = () => {
                     <td className="p-3 font-semibold text-slate-800">{produto.nome}</td>
                     <td className="p-3">
                       <span
-                        className={`px-2 py-0.5 rounded font-bold text-[10px] ${
-                          produto.categoria === 'LOJINHA'
+                        className={`px-2 py-0.5 rounded font-bold text-[10px] ${produto.categoria === 'LOJINHA'
                             ? 'bg-blue-100 text-blue-900 border border-blue-200'
                             : produto.categoria === 'BAR'
-                            ? 'bg-amber-100 text-amber-900 border border-amber-200'
-                            : 'bg-slate-100 text-slate-800 border border-slate-200'
-                        }`}
+                              ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                              : 'bg-slate-100 text-slate-800 border border-slate-200'
+                          }`}
                       >
                         {produto.categoria === 'LOJINHA'
                           ? 'Lojinha'
                           : produto.categoria === 'BAR'
-                          ? 'Bar'
-                          : produto.categoria}
+                            ? 'Bar'
+                            : produto.categoria}
                       </span>
                     </td>
                     <td className="p-3 font-bold text-slate-900">{formatarMoeda(produto.preco)}</td>
@@ -333,7 +338,7 @@ export const PaginaProdutos: React.FC = () => {
         )}
       </div>
 
-      {/* Modal de Cadastro / Edição com Topo Verde Escuro Padronizado */}
+      {/* Modal de Cadastro / Edição */}
       {modalAberta && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in"
@@ -341,7 +346,6 @@ export const PaginaProdutos: React.FC = () => {
           aria-modal="true"
         >
           <div className="relative w-full max-w-xl max-h-[92vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-[#c1c9bf] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            {/* Topo no padrão verde escuro (#053d1e) */}
             <div className="bg-[#053d1e] px-6 py-4 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-white/10 rounded-xl">
@@ -368,7 +372,6 @@ export const PaginaProdutos: React.FC = () => {
               </button>
             </div>
 
-            {/* Formulário com Scroll interno */}
             <form onSubmit={salvar} className="p-6 space-y-4 overflow-y-auto flex-1">
               {erro && (
                 <div className="p-3 rounded-xl bg-[#ffdad6] text-[#93000a] text-xs font-semibold">
@@ -418,7 +421,6 @@ export const PaginaProdutos: React.FC = () => {
                   </select>
                 </div>
 
-                {/* Preço com Máscara Monetária */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Preço (R$) *</label>
                   <input
@@ -448,7 +450,6 @@ export const PaginaProdutos: React.FC = () => {
                 </div>
               </div>
 
-              {/* Rodapé da Modal */}
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
                 <button
                   type="button"

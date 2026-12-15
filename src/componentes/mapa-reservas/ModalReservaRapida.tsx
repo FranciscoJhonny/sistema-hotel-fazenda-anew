@@ -46,10 +46,17 @@ interface AcompanhanteTelaItem {
   origemFnrh?: boolean;
 }
 
+const formatarDataLocalIso = (data: Date): string => {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+};
+
 const somarDias = (data: string, dias: number): string => {
-  const dataObj = new Date(`${data}T00:00:00`);
+  const dataObj = new Date(`${data}T12:00:00`);
   dataObj.setDate(dataObj.getDate() + dias);
-  return dataObj.toISOString().slice(0, 10);
+  return formatarDataLocalIso(dataObj);
 };
 
 const calcularDataSaida = (dataEntrada: string, quantidadeDias: number): string => {
@@ -133,7 +140,7 @@ const calcularValorReserva = (
 
   return {
     total: valorTotal,
-    entrada: entrada,
+    entrada,
     valorBase: valorPorPessoa,
     valorAdultos: valorAdultosTotal,
     valorCriancas: valorCriancasTotal,
@@ -154,15 +161,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   onSucesso,
   onCarregandoChange,
 }) => {
-  const {
-    quartos,
-    hospedes,
-    pacotes,
-    configuracoes,
-    criarReserva,
-  } = useHotel();
+  const { quartos, hospedes, pacotes, configuracoes, criarReserva } = useHotel();
 
-  const hoje = new Date().toISOString().slice(0, 10);
+  const hoje = formatarDataLocalIso(new Date());
   const [dataReserva, setDataReserva] = useState<string>(dataSelecionada || hoje);
   const [dataEntrada, setDataEntrada] = useState<string>(dataSelecionada || hoje);
   const [dataSaida, setDataSaida] = useState<string>(somarDias(dataSelecionada || hoje, 2));
@@ -174,7 +175,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   const [qtdCortesiasFnrh, setQtdCortesiasFnrh] = useState<number>(0);
   const [nomesCortesiasFnrh, setNomesCortesiasFnrh] = useState<string[]>([]);
 
-  // Lista unificada exibida na tela (tanto vindos do Link FNRH quanto adicionados na hora)
   const [acompanhantesTela, setAcompanhantesTela] = useState<AcompanhanteTelaItem[]>([]);
   const [exibindoFormAcomp, setExibindoFormAcomp] = useState(false);
   const [nomeAcomp, setNomeAcomp] = useState('');
@@ -185,7 +185,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
 
   const [idadesCriancas, setIdadesCriancas] = useState<number[]>([]);
   const [pacoteId, setPacoteId] = useState<string>('');
-  const [tipoAtendimento, setTipoAtendimento] = useState<'HOSPEDAGEM' | 'DAY_USE'>(modoDayUse ? 'DAY_USE' : 'HOSPEDAGEM');
+  const [tipoAtendimento, setTipoAtendimento] = useState<'HOSPEDAGEM' | 'DAY_USE'>(
+    modoDayUse ? 'DAY_USE' : 'HOSPEDAGEM'
+  );
   const [observacoes, setObservacoes] = useState('');
   const [formaPagamento, setFormaPagamento] = useState<string>(configuracoes?.formapagamentopadrao || 'PIX');
   const [preReserva, setPreReserva] = useState<boolean>(false);
@@ -286,8 +288,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
         }
       }
 
-      console.log('[ModalReservaRapida] Abrindo modal:', { modoDayUse, cadastroidPre, hospedePre, entradaPre });
-
       setCadastroidFnrh(cadastroidPre);
       setHospedeId(hospedePre);
       setDataReserva(dataReservaPre);
@@ -326,18 +326,22 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
         setTipoAtendimento('DAY_USE');
         setDataSaida(entradaPre);
         const pDayUsePre = pacotePre ? pacotesAtivos.find((p) => String(p.pacoteid) === pacotePre) : null;
-        const pDayUse = pDayUsePre || pacotesAtivos.find(
-          (p) => String(p.tipopacote || '').toUpperCase() === 'DAY_USE' || (p.nome || '').toLowerCase().includes('day use')
-        );
+        const pDayUse =
+          pDayUsePre ||
+          pacotesAtivos.find(
+            (p) =>
+              String(p.tipopacote || '').toUpperCase() === 'DAY_USE' ||
+              (p.nome || '').toLowerCase().includes('day use')
+          );
         if (pDayUse) {
           setPacoteId(String(pDayUse.pacoteid));
         }
       } else {
         const pacoteInicial = pacotePre
-          ? pacotesAtivos.find(p => String(p.pacoteid) === pacotePre)
-          : (pacoteId
-            ? pacotesAtivos.find(p => String(p.pacoteid) === pacoteId)
-            : pacotesAtivos[0]);
+          ? pacotesAtivos.find((p) => String(p.pacoteid) === pacotePre)
+          : pacoteId
+            ? pacotesAtivos.find((p) => String(p.pacoteid) === pacoteId)
+            : pacotesAtivos[0];
 
         if (pacoteInicial) {
           const qtdDias = Number(pacoteInicial.quantidadedias ?? 2);
@@ -354,18 +358,16 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     }
   }, [aberto, dataSelecionada, modoDayUse]);
 
-  // 2. Quando vier de um Link FNRH (cadastroidFnrh), busca os acompanhantes da ficha e exibe na tela
+  // 2. Busca pontual da ficha FNRH pelo ID (em vez de listar todas as fichas do sistema)
   useEffect(() => {
+    let ativo = true;
     const sincronizarFnrhDaApi = async () => {
       if (!aberto || !cadastroidFnrh) return;
       try {
-        console.log('[ModalReservaRapida] Buscando ficha FNRH #' + cadastroidFnrh + ' para trazer acompanhantes na tela...');
-        const res = await FnrhService.listarCadastrosFnrh();
-        if (!res.sucesso || !Array.isArray(res.dados)) return;
+        const res = await FnrhService.obterCadastroFnrhPorId(cadastroidFnrh);
+        if (!ativo || !res.sucesso || !res.dados) return;
 
-        const cad: any = res.dados.find((c: any) => Number(c.cadastroid) === Number(cadastroidFnrh));
-        if (!cad) return;
-
+        const cad: any = res.dados;
         const titCortesia = Boolean(cad.titular_cortesia ?? cad.titularCortesia ?? false);
         const nomesCortesia: string[] = [];
         if (titCortesia && cad.nomecompleto) {
@@ -422,7 +424,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
           });
         }
 
-        console.log('[ModalReservaRapida] Acompanhantes FNRH carregados para a tela:', itensTelaFnrh);
         setAcompanhantesTela(itensTelaFnrh);
 
         const totalAdultosPagantes = Math.max(0, (titCortesia ? 0 : 1) + qtdAdultosAcomps);
@@ -447,6 +448,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     };
 
     sincronizarFnrhDaApi();
+    return () => {
+      ativo = false;
+    };
   }, [aberto, cadastroidFnrh]);
 
   const handleAdicionarAcompanhanteNaTela = () => {
@@ -465,7 +469,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       origemFnrh: false,
     };
 
-    console.log('[ModalReservaRapida] Adicionado acompanhante na tela:', novoItem);
     setAcompanhantesTela((prev) => [...prev, novoItem]);
 
     if (cortesiaAcomp) {
@@ -493,7 +496,6 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   };
 
   const handleRemoverAcompanhanteDaTela = (item: AcompanhanteTelaItem) => {
-    console.log('[ModalReservaRapida] Removido acompanhante da tela:', item);
     setAcompanhantesTela((prev) => prev.filter((a) => a.tempId !== item.tempId));
 
     if (item.cortesia) {
@@ -510,7 +512,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   useEffect(() => {
     if (modoDayUse && pacotesAtivos.length > 0) {
       const pDayUse = pacotesAtivos.find(
-        (p) => String(p.tipopacote || '').toUpperCase() === 'DAY_USE' || (p.nome || '').toLowerCase().includes('day use')
+        (p) =>
+          String(p.tipopacote || '').toUpperCase() === 'DAY_USE' ||
+          (p.nome || '').toLowerCase().includes('day use')
       );
       if (pDayUse && pacoteId !== String(pDayUse.pacoteid)) {
         setPacoteId(String(pDayUse.pacoteid));
@@ -522,13 +526,11 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     if (!pacoteSelecionado || !dataEntrada) return;
 
     const tipoPacote = String(pacoteSelecionado.tipopacote || '').toUpperCase();
-    const eDayUse = modoDayUse || tipoPacote === 'DAY_USE';
-    setTipoAtendimento(eDayUse ? 'DAY_USE' : 'HOSPEDAGEM');
+    const flagDayUse = modoDayUse || tipoPacote === 'DAY_USE';
+    setTipoAtendimento(flagDayUse ? 'DAY_USE' : 'HOSPEDAGEM');
 
     const quantidadeDias = Number(pacoteSelecionado.quantidadedias ?? 2);
-    const novaDataSaida = eDayUse
-      ? dataEntrada
-      : calcularDataSaida(dataEntrada, quantidadeDias);
+    const novaDataSaida = flagDayUse ? dataEntrada : calcularDataSaida(dataEntrada, quantidadeDias);
 
     if (novaDataSaida !== dataSaida) {
       setDataSaida(novaDataSaida);
@@ -578,14 +580,15 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   };
 
   const valorCalculado = useMemo(
-    () => calcularValorReserva(
-      pacoteSelecionado,
-      adultos,
-      criancas,
-      idadesCriancas,
-      eDayUse && incluirCafeManha,
-      qtdCortesiasFnrh
-    ),
+    () =>
+      calcularValorReserva(
+        pacoteSelecionado,
+        adultos,
+        criancas,
+        idadesCriancas,
+        eDayUse && incluirCafeManha,
+        qtdCortesiasFnrh
+      ),
     [pacoteSelecionado, adultos, criancas, idadesCriancas, eDayUse, incluirCafeManha, qtdCortesiasFnrh]
   );
 
@@ -632,6 +635,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
   };
 
   const handleSalvar = async () => {
+    if (enviando) return;
     setErro(null);
 
     if (!quarto && !modoDayUse) {
@@ -664,7 +668,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
       const saidaCorreta = calcularDataSaida(dataEntrada, quantidadeDias);
 
       if (dataSaida !== saidaCorreta && tipoAtendimento !== 'DAY_USE') {
-        setErro(`O check-out deve ser em ${formatarData(saidaCorreta)} (${quantidadeDias} dias após o check-in). O pacote selecionado é "${pacoteSelecionado.nome}".`);
+        setErro(
+          `O check-out deve ser em ${formatarData(saidaCorreta)} (${quantidadeDias} dias após o check-in). O pacote selecionado é "${pacoteSelecionado.nome}".`
+        );
         return;
       }
     }
@@ -675,7 +681,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
     }
 
     if (!preReserva && valorPagamento < valorMinimoEntrada && !autorizarExcecaoSinal) {
-      setErro(`O sinal informado (${formatarMoeda(valorPagamento)}) é menor que 50% (${formatarMoeda(valorMinimoEntrada)}). Marque a caixa 'Autorizar exceção (sinal menor que 50%)' para confirmar.`);
+      setErro(
+        `O sinal informado (${formatarMoeda(valorPagamento)}) é menor que 50% (${formatarMoeda(valorMinimoEntrada)}). Marque a caixa 'Autorizar exceção (sinal menor que 50%)' para confirmar.`
+      );
       return;
     }
 
@@ -687,13 +695,15 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
         ? quartos.find((q) => q.codigoidentificador === 'DAY_USE' || q.numero === 'DU' || String(q.quartoid) === '17')
         : null;
 
-      const quartoEfetivo = modoDayUse
-        ? quartoDayUse
-        : (quarto || quartos[0]);
+      const quartoEfetivo = modoDayUse ? quartoDayUse : quarto || quartos[0];
 
       const idQuartoFinal = modoDayUse
-        ? (quartoDayUse ? quartoDayUse.quartoid : 17)
-        : (quartoEfetivo ? quartoEfetivo.quartoid : 0);
+        ? quartoDayUse
+          ? quartoDayUse.quartoid
+          : 17
+        : quartoEfetivo
+          ? quartoEfetivo.quartoid
+          : 0;
 
       const resultado = await criarReserva({
         cadastroid: cadastroidFnrh || undefined,
@@ -703,15 +713,17 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
         hospedetelefone: hospedeSelecionado?.telefone || '',
         hospedeemail: hospedeSelecionado?.email || '',
         quartoid: idQuartoFinal,
-        quartonumero: modoDayUse ? 'DU' : (quartoEfetivo?.numero || 'DU'),
-        quartocodigo: modoDayUse ? 'DAY_USE' : (quartoEfetivo?.codigoidentificador || 'DAY_USE'),
-        quartocategoria: modoDayUse ? 'Day Use' : (quartoEfetivo?.categoria || 'Day Use'),
-        adultos: adultos,
-        criancas: criancas,
+        quartonumero: modoDayUse ? 'DU' : quartoEfetivo?.numero || 'DU',
+        quartocodigo: modoDayUse ? 'DAY_USE' : quartoEfetivo?.codigoidentificador || 'DAY_USE',
+        quartocategoria: modoDayUse ? 'Day Use' : quartoEfetivo?.categoria || 'Day Use',
+        adultos,
+        criancas,
         dataentrada: dataEntrada,
         datasaida: modoDayUse ? dataEntrada : dataSaida,
         horarioprevistochegada: formatarHorarioParaTimeSpan(configuracoes.checkintime || '09:00'),
-        horarioprevistosaida: formatarHorarioParaTimeSpan(modoDayUse ? '17:00' : (configuracoes.checkouttime || '12:00')),
+        horarioprevistosaida: formatarHorarioParaTimeSpan(
+          modoDayUse ? '17:00' : configuracoes.checkouttime || '12:00'
+        ),
         tipoatendimento: modoDayUse ? 'DAY_USE' : tipoAtendimento,
         pacoteid: pacoteSelecionado.pacoteid,
         valortotal: valorCalculado.total,
@@ -744,10 +756,8 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
 
       if (resultado.reserva?.reservaid) {
         const novoResId = Number(resultado.reserva.reservaid);
-        console.log('[ModalReservaRapida] Reserva salva com ID:', novoResId);
 
         if (cadastroidFnrh) {
-          console.log('[ModalReservaRapida] Vinculando FNRH #' + cadastroidFnrh + ' à reserva #' + novoResId);
           await FnrhService.vincularReservaAoCadastroFnrh({
             cadastroid: cadastroidFnrh,
             hospedeid: Number(hospedeId),
@@ -755,10 +765,8 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
           });
         }
 
-        // Grava acompanhantes adicionados diretamente na tela com reservaid
         const novosDiretos = acompanhantesTela.filter((a) => !a.origemFnrh);
         if (novosDiretos.length > 0) {
-          console.log('[ModalReservaRapida] Gravando acompanhantes diretos na tabela acompanhante com reservaid:', novoResId, novosDiretos);
           await reservaService.sincronizarAcompanhantes(novoResId, {
             novos: novosDiretos.map((a) => ({
               nomeCompleto: a.nomecompleto,
@@ -815,11 +823,17 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               {modoDayUse
                 ? 'Reserva de Day Use (sem hospedagem)'
                 : quarto
-                  ? `Quarto ${quarto.numero} - ${quarto.quantidadecamascasal ?? 0} Cama(s) Casal, ${quarto.quantidadecamassolteiro ?? 0} Cama(s) Solteiro`
+                  ? `Quarto ${quarto.numero} - ${quarto.quantidadecamascasal ?? 0} Cama(s) Casal, ${quarto.quantidadecamassolteiro ?? 0
+                  } Cama(s) Solteiro`
                   : ''}
             </p>
           </div>
-          <button type="button" onClick={onFechar} className="rounded-full p-1.5 hover:bg-white/10 disabled:opacity-50 cursor-pointer" disabled={enviando}>
+          <button
+            type="button"
+            onClick={onFechar}
+            className="rounded-full p-1.5 hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+            disabled={enviando}
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -927,7 +941,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               <span>Tipo de atendimento</span>
               <select
                 value={tipoAtendimento}
-                disabled={modoDayUse || String(pacoteSelecionado?.tipopacote || '').toUpperCase() === 'DAY_USE' || enviando}
+                disabled={
+                  modoDayUse || String(pacoteSelecionado?.tipopacote || '').toUpperCase() === 'DAY_USE' || enviando
+                }
                 onChange={(e) => setTipoAtendimento(e.target.value as 'HOSPEDAGEM' | 'DAY_USE')}
                 className="w-full rounded-lg border border-[#c1c9bf] bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#053d1e]/20 disabled:bg-gray-100 disabled:cursor-not-allowed"
               >
@@ -965,7 +981,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                     className="w-full rounded-lg border border-[#c1c9bf] bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#053d1e]/20 font-bold text-[#191c1d] disabled:bg-gray-100 disabled:cursor-not-allowed"
                   >
                     {Array.from({ length: 61 }, (_, i) => i).map((val) => (
-                      <option key={val} value={val}>{val}</option>
+                      <option key={val} value={val}>
+                        {val}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -979,7 +997,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                     className="w-full rounded-lg border border-[#c1c9bf] bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#053d1e]/20 font-bold text-[#191c1d] disabled:bg-gray-100 disabled:cursor-not-allowed"
                   >
                     {Array.from({ length: 31 }, (_, i) => i).map((val) => (
-                      <option key={val} value={val}>{val}</option>
+                      <option key={val} value={val}>
+                        {val}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -1118,7 +1138,8 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                       <label htmlFor="chkExcecaoSinalRapida" className="cursor-pointer font-semibold leading-tight">
                         <span className="text-amber-950 font-bold block">⚠️ Autorizar exceção (Sinal menor que 50%)</span>
                         <span className="text-[11px] font-normal text-amber-800 block mt-0.5">
-                          O valor pago ({formatarMoeda(valorPagamento)}) é menor que 50% ({formatarMoeda(valorMinimoEntrada)}). Marque esta opção para permitir a criação da reserva.
+                          O valor pago ({formatarMoeda(valorPagamento)}) é menor que 50% ({formatarMoeda(valorMinimoEntrada)}
+                          ). Marque esta opção para permitir a criação da reserva.
                         </span>
                       </label>
                     </div>
@@ -1168,7 +1189,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
               </div>
             </div>
 
-            {/* Acompanhantes na Tela (vindos da FNRH ou adicionados agora) */}
+            {/* Acompanhantes na Tela */}
             <div className="rounded-2xl border border-[#c1c9bf] bg-[#f8f9fa] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#191c1d] flex items-center gap-1.5">
@@ -1239,7 +1260,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                       <button
                         type="button"
                         onClick={() => setExibindoFormAcomp(false)}
-                        className="px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold"
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold cursor-pointer"
                       >
                         Cancelar
                       </button>
@@ -1300,7 +1321,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                 {nomesCortesiasFnrh.length > 0 && (
                   <ul className="list-disc list-inside text-[11px] text-purple-900 space-y-0.5 pt-1">
                     {nomesCortesiasFnrh.map((nome, i) => (
-                      <li key={i} className="font-semibold">{nome}</li>
+                      <li key={i} className="font-semibold">
+                        {nome}
+                      </li>
                     ))}
                   </ul>
                 )}
@@ -1334,7 +1357,9 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                     <span>Crianças (Meia):</span>
                     <strong>
                       {valorCalculado.qtdCriancasMeia > 0
-                        ? `${valorCalculado.qtdCriancasMeia} x ${formatarMoeda(valorCalculado.valorBase * 0.5)} = ${formatarMoeda(valorCalculado.valorCriancas)}`
+                        ? `${valorCalculado.qtdCriancasMeia} x ${formatarMoeda(
+                          valorCalculado.valorBase * 0.5
+                        )} = ${formatarMoeda(valorCalculado.valorCriancas)}`
                         : `${formatarMoeda(0)} (Isento)`}
                     </strong>
                   </div>
@@ -1363,9 +1388,7 @@ export const ModalReservaRapida: React.FC<ModalReservaRapidaProps> = ({
                     Entrada / Sinal{' '}
                     {!preReserva && Math.abs(valorPagamento - valorMinimoEntrada) < 0.01 ? '(50%)' : '(Informado)'}:
                   </span>
-                  <span className="text-[#735c00]">
-                    {formatarMoeda(valorPagamento)}
-                  </span>
+                  <span className="text-[#735c00]">{formatarMoeda(valorPagamento)}</span>
                 </div>
                 <div className="flex justify-between gap-2 text-sm font-semibold">
                   <span>Saldo no hotel:</span>

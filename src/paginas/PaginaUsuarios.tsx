@@ -1,39 +1,45 @@
-import React, { useState, useEffect, useMemo } from 'react';
 import {
-  ShieldCheck,
-  ShieldAlert,
-  Plus,
-  Search,
-  Pencil,
-  Trash2,
-  CheckCircle2,
   AlertTriangle,
-  User,
-  Users,
+  Briefcase,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Power,
-  LoaderCircle,
-  UserCheck,
-  Shield,
-  Key,
   Crown,
-  Briefcase,
+  Key,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  Power,
+  Search,
+  Shield,
+  ShieldAlert,
+  Trash2,
+  User,
+  UserCheck,
 } from 'lucide-react';
-import { useHotel } from '../contextos/ContextoHotel';
-import { useSupabase } from '../hooks/useSupabase';
-import { Usuario } from '../tipos';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ModalConfirmacao } from '../componentes/comuns/ModalConfirmacao';
 import { ModalCadastroUsuario } from '../componentes/usuarios/ModalCadastroUsuario';
+import { useHotel } from '../contextos/ContextoHotel';
+import { usuarioService } from '../servicos/api';
+import { Usuario } from '../tipos';
 
 const ITENS_POR_PAGINA = 10;
 
-export const PaginaUsuarios: React.FC = () => {
-  const { usuarioAtual } = useHotel();
-  const { usuario: usuarioService } = useSupabase();
+const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
+  if (!obj) return undefined;
+  return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
+};
 
-  const [usuarios, setUsuarios] = useState<Usuario[]>([]);
-  const [carregando, setCarregando] = useState<boolean>(true);
+export const PaginaUsuarios: React.FC = () => {
+  const { usuarioAtual, usuarios: usuariosContexto, recarregarDados } = useHotel();
+
+  const temPermissaoAdmin = usuarioAtual?.perfil === 'MASTER' || usuarioAtual?.perfil === 'ADMIN';
+
+  const [usuarios, setUsuarios] = useState<Usuario[]>(usuariosContexto || []);
+  const [carregando, setCarregando] = useState<boolean>(
+    !usuariosContexto || usuariosContexto.length === 0
+  );
   const [busca, setBusca] = useState<string>('');
   const [filtroPerfil, setFiltroPerfil] = useState<string>('TODOS');
   const [filtroStatus, setFiltroStatus] = useState<string>('TODOS');
@@ -46,33 +52,33 @@ export const PaginaUsuarios: React.FC = () => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
-  // Validação de permissão restrita para ADMIN e MASTER
-  const temPermissaoAdmin = usuarioAtual?.perfil === 'MASTER' || usuarioAtual?.perfil === 'ADMIN';
-
-  // Carregar lista de usuários
-  const carregarUsuarios = async () => {
-    if (!temPermissaoAdmin) return;
-    try {
-      setCarregando(true);
-      setErro(null);
-      const res = await usuarioService.listarTodos(false);
-      if (res.sucesso && res.dados) {
-        setUsuarios(res.dados);
-      } else {
-        setErro(res.erro || 'Erro ao carregar usuários do Supabase.');
+  // Carrega todos os usuários (ativos e inativos) da API .NET
+  const carregarUsuarios = useCallback(
+    async (silencioso = false) => {
+      if (!temPermissaoAdmin) return;
+      try {
+        if (!silencioso) setCarregando(true);
+        setErro(null);
+        const res = await usuarioService.listarTodos(false);
+        if (res.sucesso && res.dados) {
+          setUsuarios(res.dados);
+        } else {
+          setErro(res.erro || 'Erro ao carregar usuários da API.');
+        }
+      } catch (err: any) {
+        setErro(err?.message || 'Erro de conexão com a API.');
+      } finally {
+        if (!silencioso) setCarregando(false);
       }
-    } catch (err: any) {
-      setErro(err?.message || 'Erro de conexão com o banco de dados.');
-    } finally {
-      setCarregando(false);
-    }
-  };
+    },
+    [temPermissaoAdmin]
+  );
 
   useEffect(() => {
-    carregarUsuarios();
-  }, [temPermissaoAdmin]);
+    const jaTemDados = usuariosContexto && usuariosContexto.length > 0;
+    carregarUsuarios(jaTemDados);
+  }, [carregarUsuarios]);
 
-  // Se não possuir permissão, bloqueia a renderização com mensagem amigável de Acesso Restrito
   if (!temPermissaoAdmin) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center animate-in fade-in duration-200">
@@ -98,21 +104,47 @@ export const PaginaUsuarios: React.FC = () => {
     );
   }
 
+  // Contadores por perfil calculados em uma única passada
+  const contadoresPerfil = useMemo(() => {
+    let masters = 0;
+    let diretoria = 0;
+    let admins = 0;
+    let recepcao = 0;
+    let vendas = 0;
+
+    for (const u of usuarios) {
+      switch (u.perfil) {
+        case 'MASTER':
+          masters++;
+          break;
+        case 'DIRETORIA':
+          diretoria++;
+          break;
+        case 'ADMIN':
+          admins++;
+          break;
+        case 'RECEPCAO':
+          recepcao++;
+          break;
+        case 'VENDAS':
+          vendas++;
+          break;
+      }
+    }
+
+    return { masters, diretoria, admins, recepcao, vendas };
+  }, [usuarios]);
+
   // Filtros aplicados
   const usuariosFiltrados = useMemo(() => {
+    const termo = busca.toLowerCase().trim();
     return usuarios.filter((u) => {
-      // 1. Busca por texto
-      const termo = busca.toLowerCase().trim();
-      const bateuBusca =
-        !termo ||
-        u.nome.toLowerCase().includes(termo) ||
-        u.email.toLowerCase().includes(termo);
+      const nome = String(getVal(u, 'nome', 'nome') || '').toLowerCase();
+      const email = String(getVal(u, 'email', 'email') || '').toLowerCase();
+      const bateuBusca = !termo || nome.includes(termo) || email.includes(termo);
 
-      // 2. Filtro por perfil
-      const bateuPerfil =
-        filtroPerfil === 'TODOS' || u.perfil === filtroPerfil;
+      const bateuPerfil = filtroPerfil === 'TODOS' || u.perfil === filtroPerfil;
 
-      // 3. Filtro por status
       const estaAtivo = u.ativo !== undefined ? Boolean(u.ativo) : true;
       const bateuStatus =
         filtroStatus === 'TODOS' ||
@@ -123,22 +155,20 @@ export const PaginaUsuarios: React.FC = () => {
     });
   }, [usuarios, busca, filtroPerfil, filtroStatus]);
 
-  // Paginação
-  const totalPaginas = Math.ceil(usuariosFiltrados.length / ITENS_POR_PAGINA) || 1;
+  const totalPaginas = Math.max(1, Math.ceil(usuariosFiltrados.length / ITENS_POR_PAGINA));
+
+  useEffect(() => {
+    if (paginaAtual > totalPaginas) {
+      setPaginaAtual(totalPaginas);
+    }
+  }, [totalPaginas, paginaAtual]);
+
   const indiceInicial = (paginaAtual - 1) * ITENS_POR_PAGINA;
-  const usuariosPaginados = usuariosFiltrados.slice(
-    indiceInicial,
-    indiceInicial + ITENS_POR_PAGINA
+  const usuariosPaginados = useMemo(
+    () => usuariosFiltrados.slice(indiceInicial, indiceInicial + ITENS_POR_PAGINA),
+    [usuariosFiltrados, indiceInicial]
   );
 
-  // Contadores por perfil
-  const totalMasters = usuarios.filter((u) => u.perfil === 'MASTER').length;
-  const totalDiretoria = usuarios.filter((u) => u.perfil === 'DIRETORIA').length;
-  const totalAdmins = usuarios.filter((u) => u.perfil === 'ADMIN').length;
-  const totalRecepcao = usuarios.filter((u) => u.perfil === 'RECEPCAO').length;
-  const totalVendas = usuarios.filter((u) => u.perfil === 'VENDAS').length;
-
-  // Ações de criação / edição
   const handleAbrirCriacao = () => {
     setUsuarioEdicao(null);
     setModalNovoAberto(true);
@@ -157,22 +187,18 @@ export const PaginaUsuarios: React.FC = () => {
     ativo: boolean;
   }) => {
     if (usuarioEdicao) {
-      // Edição
-      const res = await usuarioService.atualizarUsuario(
-        usuarioEdicao.usuarioid,
-        dados,
-        usuarioAtual?.usuarioid
-      );
+      const uId = getVal(usuarioEdicao, 'usuarioid', 'usuarioId');
+      const res = await usuarioService.atualizarUsuario(uId, dados, usuarioAtual?.usuarioid);
       if (res.sucesso) {
         setFeedback(`Usuário "${dados.nome}" atualizado com sucesso.`);
-        carregarUsuarios();
         setModalNovoAberto(false);
+        await carregarUsuarios(true);
+        recarregarDados(true);
         setTimeout(() => setFeedback(null), 3000);
       } else {
         throw new Error(res.erro || 'Não foi possível atualizar o usuário.');
       }
     } else {
-      // Criação
       const res = await usuarioService.criarUsuario(
         {
           nome: dados.nome,
@@ -185,8 +211,9 @@ export const PaginaUsuarios: React.FC = () => {
       );
       if (res.sucesso) {
         setFeedback(`Novo usuário "${dados.nome}" cadastrado com sucesso.`);
-        carregarUsuarios();
         setModalNovoAberto(false);
+        await carregarUsuarios(true);
+        recarregarDados(true);
         setTimeout(() => setFeedback(null), 3000);
       } else {
         throw new Error(res.erro || 'Não foi possível criar o usuário.');
@@ -194,20 +221,15 @@ export const PaginaUsuarios: React.FC = () => {
     }
   };
 
-  // Ação de ativar/inativar rápido
   const handleAlternarStatus = async (u: Usuario) => {
     const novoStatus = !u.ativo;
-    const res = await usuarioService.alternarStatus(
-      u.usuarioid,
-      novoStatus,
-      usuarioAtual?.usuarioid
-    );
+    const uId = getVal(u, 'usuarioid', 'usuarioId');
+    const res = await usuarioService.alternarStatus(uId, novoStatus, usuarioAtual?.usuarioid);
 
     if (res.sucesso) {
-      setFeedback(
-        `Usuário "${u.nome}" ${novoStatus ? 'ativado' : 'inativado'} com sucesso.`
-      );
-      carregarUsuarios();
+      setFeedback(`Usuário "${u.nome}" ${novoStatus ? 'ativado' : 'inativado'} com sucesso.`);
+      await carregarUsuarios(true);
+      recarregarDados(true);
       setTimeout(() => setFeedback(null), 3000);
     } else {
       setErro(res.erro || 'Erro ao alterar status do usuário.');
@@ -218,7 +240,8 @@ export const PaginaUsuarios: React.FC = () => {
   const handleConfirmarExclusao = async () => {
     if (!usuarioExcluir) return;
 
-    if (String(usuarioExcluir.usuarioid) === String(usuarioAtual?.usuarioid)) {
+    const uId = getVal(usuarioExcluir, 'usuarioid', 'usuarioId');
+    if (String(uId) === String(usuarioAtual?.usuarioid)) {
       setErro('Você não pode excluir sua própria conta.');
       setUsuarioExcluir(null);
       setTimeout(() => setErro(null), 4000);
@@ -232,10 +255,11 @@ export const PaginaUsuarios: React.FC = () => {
       return;
     }
 
-    const res = await usuarioService.excluir(usuarioExcluir.usuarioid);
+    const res = await usuarioService.excluir(uId);
     if (res.sucesso) {
       setFeedback(`Usuário "${usuarioExcluir.nome}" removido do sistema.`);
-      carregarUsuarios();
+      await carregarUsuarios(true);
+      recarregarDados(true);
     } else {
       setErro(res.erro || 'Não foi possível excluir o usuário.');
     }
@@ -282,7 +306,9 @@ export const PaginaUsuarios: React.FC = () => {
         <div className="bg-white border border-[#c1c9bf] rounded-xl p-3.5 flex items-center justify-between shadow-2xs">
           <div>
             <span className="text-[11px] font-semibold text-[#717971] block">Master (Dono)</span>
-            <span className="font-['Manrope'] text-lg font-extrabold text-amber-900">{totalMasters}</span>
+            <span className="font-['Manrope'] text-lg font-extrabold text-amber-900">
+              {contadoresPerfil.masters}
+            </span>
           </div>
           <div className="p-2.5 bg-amber-50 rounded-lg text-amber-700">
             <Crown className="w-4 h-4" />
@@ -292,7 +318,9 @@ export const PaginaUsuarios: React.FC = () => {
         <div className="bg-white border border-[#c1c9bf] rounded-xl p-3.5 flex items-center justify-between shadow-2xs">
           <div>
             <span className="text-[11px] font-semibold text-[#717971] block">Diretoria (Getúlio)</span>
-            <span className="font-['Manrope'] text-lg font-extrabold text-indigo-900">{totalDiretoria}</span>
+            <span className="font-['Manrope'] text-lg font-extrabold text-indigo-900">
+              {contadoresPerfil.diretoria}
+            </span>
           </div>
           <div className="p-2.5 bg-indigo-50 rounded-lg text-indigo-700">
             <Briefcase className="w-4 h-4" />
@@ -302,7 +330,9 @@ export const PaginaUsuarios: React.FC = () => {
         <div className="bg-white border border-[#c1c9bf] rounded-xl p-3.5 flex items-center justify-between shadow-2xs">
           <div>
             <span className="text-[11px] font-semibold text-[#717971] block">Administradores</span>
-            <span className="font-['Manrope'] text-lg font-extrabold text-emerald-800">{totalAdmins}</span>
+            <span className="font-['Manrope'] text-lg font-extrabold text-emerald-800">
+              {contadoresPerfil.admins}
+            </span>
           </div>
           <div className="p-2.5 bg-emerald-50 rounded-lg text-emerald-700">
             <Shield className="w-4 h-4" />
@@ -312,7 +342,9 @@ export const PaginaUsuarios: React.FC = () => {
         <div className="bg-white border border-[#c1c9bf] rounded-xl p-3.5 flex items-center justify-between shadow-2xs">
           <div>
             <span className="text-[11px] font-semibold text-[#717971] block">Recepção</span>
-            <span className="font-['Manrope'] text-lg font-extrabold text-blue-800">{totalRecepcao}</span>
+            <span className="font-['Manrope'] text-lg font-extrabold text-blue-800">
+              {contadoresPerfil.recepcao}
+            </span>
           </div>
           <div className="p-2.5 bg-blue-50 rounded-lg text-blue-700">
             <UserCheck className="w-4 h-4" />
@@ -322,7 +354,9 @@ export const PaginaUsuarios: React.FC = () => {
         <div className="bg-white border border-[#c1c9bf] rounded-xl p-3.5 flex items-center justify-between shadow-2xs">
           <div>
             <span className="text-[11px] font-semibold text-[#717971] block">Vendas</span>
-            <span className="font-['Manrope'] text-lg font-extrabold text-purple-800">{totalVendas}</span>
+            <span className="font-['Manrope'] text-lg font-extrabold text-purple-800">
+              {contadoresPerfil.vendas}
+            </span>
           </div>
           <div className="p-2.5 bg-purple-50 rounded-lg text-purple-700">
             <Key className="w-4 h-4" />
@@ -430,36 +464,34 @@ export const PaginaUsuarios: React.FC = () => {
                   const ehDiretoria = u.perfil === 'DIRETORIA';
                   const ehAdmin = u.perfil === 'ADMIN';
                   const ehVendas = u.perfil === 'VENDAS';
+                  const uId = getVal(u, 'usuarioid', 'usuarioId');
 
                   return (
-                    <tr key={u.usuarioid} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={uId} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
                           <div
-                            className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
-                              ehMaster
+                            className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${ehMaster
                                 ? 'bg-amber-100 text-amber-900 border border-amber-300'
                                 : ehDiretoria
-                                ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
-                                : ehAdmin
-                                ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                                : ehVendas
-                                ? 'bg-purple-100 text-purple-900 border border-purple-300'
-                                : 'bg-blue-100 text-blue-900 border border-blue-300'
-                            }`}
+                                  ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
+                                  : ehAdmin
+                                    ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                    : ehVendas
+                                      ? 'bg-purple-100 text-purple-900 border border-purple-300'
+                                      : 'bg-blue-100 text-blue-900 border border-blue-300'
+                              }`}
                           >
                             {obterIniciais(u.nome)}
                           </div>
                           <div>
                             <span className="font-bold block text-slate-800">{u.nome}</span>
-                            <span className="text-[10px] text-slate-400">ID #{u.usuarioid}</span>
+                            <span className="text-[10px] text-slate-400">ID #{uId}</span>
                           </div>
                         </div>
                       </td>
 
-                      <td className="py-3 px-4 text-slate-600 font-mono text-[11px]">
-                        {u.email}
-                      </td>
+                      <td className="py-3 px-4 text-slate-600 font-mono text-[11px]">{u.email}</td>
 
                       <td className="py-3 px-4">
                         {ehMaster ? (
@@ -496,11 +528,10 @@ export const PaginaUsuarios: React.FC = () => {
                           onClick={() => handleAlternarStatus(u)}
                           disabled={ehMaster}
                           title={ehMaster ? 'Perfil MASTER não pode ser desativado.' : 'Clique para alterar status'}
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${
-                            u.ativo !== false
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${u.ativo !== false
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
                               : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
-                          } ${ehMaster ? 'cursor-not-allowed opacity-80' : ''}`}
+                            } ${ehMaster ? 'cursor-not-allowed opacity-80' : ''}`}
                         >
                           <Power className="w-3 h-3" />
                           <span>{u.ativo !== false ? 'ATIVO' : 'INATIVO'}</span>

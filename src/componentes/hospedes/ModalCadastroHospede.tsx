@@ -1,34 +1,36 @@
-import React, { useState, useEffect } from 'react';
 import {
-  X,
-  User,
-  MapPin,
-  FileText,
-  Phone,
   AlertCircle,
-  Loader2,
   Copy,
+  FileText,
   Heart,
+  Loader2,
+  Phone,
   Save,
+  User,
+  X,
 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Hospede } from '../../tipos';
 import {
+  formatarCep,
   formatarCpf,
   formatarTelefone,
-  formatarCep,
 } from '../../utilitarios/formatadores';
 
 const ESTADOS_BRASIL = [
   'MS', 'MT', 'SP', 'PR', 'RJ', 'MG', 'SC', 'RS', 'GO', 'DF',
   'BA', 'ES', 'PE', 'CE', 'PA', 'AM', 'MA', 'PB', 'RN', 'AL',
-  'PI', 'SE', 'RO', 'TO', 'AC', 'AP', 'RR'
+  'PI', 'SE', 'RO', 'TO', 'AC', 'AP', 'RR',
 ];
 
 interface ModalCadastroHospedeProps {
   aberto: boolean;
   hospedeEdicao: Hospede | null;
   onFechar: () => void;
-  onSalvar: (dados: Omit<Hospede, 'hospedeid' | 'datainclusao' | 'dataoperacao' | 'ativo'>, hospedeId?: number | string) => Promise<void> | void;
+  onSalvar: (
+    dados: Omit<Hospede, 'hospedeid' | 'datainclusao' | 'dataoperacao' | 'ativo'>,
+    hospedeId?: number | string
+  ) => Promise<void> | void;
 }
 
 export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
@@ -37,7 +39,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
   onFechar,
   onSalvar,
 }) => {
-  // 1. Dados Pessoais & Documentos
   const [nomecompleto, setNomecompleto] = useState<string>('');
   const [cpf, setCpf] = useState<string>('');
   const [rg, setRg] = useState<string>('');
@@ -47,7 +48,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
   const [nacionalidade, setNacionalidade] = useState<string>('Brasileira');
   const [profissao, setProfissao] = useState<string>('');
 
-  // 2. Contato & Endereço
   const [telefone, setTelefone] = useState<string>('');
   const [whatsapp, setWhatsapp] = useState<string>('');
   const [email, setEmail] = useState<string>('');
@@ -58,7 +58,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
   const [estado, setEstado] = useState<string>('MS');
   const [buscandoCep, setBuscandoCep] = useState<boolean>(false);
 
-  // 3. FNRH & Preferências
   const [ultimaprocedencia, setUltimaprocedencia] = useState<string>('');
   const [proximodestino, setProximodestino] = useState<string>('');
   const [cpfresponsavelmenor, setCpfresponsavelmenor] = useState<string>('');
@@ -66,9 +65,11 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
   const [solicitacoes_especiais, setSolicitacoesEspeciais] = useState<string>('');
   const [observacoes, setObservacoes] = useState<string>('');
 
-  // Estado de submissão
   const [salvando, setSalvando] = useState<boolean>(false);
   const [erroValidacao, setErroValidacao] = useState<string | null>(null);
+
+  const cepAbortRef = useRef(null as AbortController | null);
+  const cepCacheRef = useRef(new Map());
 
   useEffect(() => {
     if (hospedeEdicao) {
@@ -123,30 +124,53 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
       setObservacoes('');
     }
     setErroValidacao(null);
+
+    return () => {
+      cepAbortRef.current?.abort();
+    };
   }, [hospedeEdicao, aberto]);
 
   if (!aberto) return null;
 
-  // Busca automática do CEP via ViaCEP
   const handleCepChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const valor = formatarCep(e.target.value);
     setCep(valor);
 
     const digitos = valor.replace(/\D/g, '');
     if (digitos.length === 8) {
+      const emCache = cepCacheRef.current.get(digitos);
+      if (emCache) {
+        if (emCache.endereco) setEndereco(emCache.endereco);
+        if (emCache.cidade) setCidade(emCache.cidade);
+        if (emCache.estado) setEstado(emCache.estado);
+        return;
+      }
+
+      cepAbortRef.current?.abort();
+      const controller = new AbortController();
+      cepAbortRef.current = controller;
+
       setBuscandoCep(true);
       try {
-        const resp = await fetch(`https://viacep.com.br/ws/${digitos}/json/`);
+        const resp = await fetch(`https://viacep.com.br/ws/${digitos}/json/`, {
+          signal: controller.signal,
+        });
         const data = await resp.json();
         if (!data.erro) {
-          if (data.logradouro) {
-            setEndereco(`${data.logradouro}${data.bairro ? ` - ${data.bairro}` : ''}`);
-          }
-          if (data.localidade) setCidade(data.localidade);
-          if (data.uf) setEstado(data.uf);
+          const info = {
+            endereco: data.logradouro ? `${data.logradouro}${data.bairro ? ` - ${data.bairro}` : ''}` : '',
+            cidade: data.localidade || '',
+            estado: data.uf || '',
+          };
+          cepCacheRef.current.set(digitos, info);
+          if (info.endereco) setEndereco(info.endereco);
+          if (info.cidade) setCidade(info.cidade);
+          if (info.estado) setEstado(info.estado);
         }
-      } catch (err) {
-        console.error('Erro ao consultar ViaCEP:', err);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error('Erro ao consultar ViaCEP:', err);
+        }
       } finally {
         setBuscandoCep(false);
       }
@@ -161,6 +185,7 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (salvando) return;
     setErroValidacao(null);
 
     if (!nomecompleto.trim()) {
@@ -176,28 +201,28 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
     const dadosLimpos = {
       nomecompleto: nomecompleto.trim(),
       cpf: cpf.trim() || '000.000.000-00',
-      rg: rg.trim() || null,
-      passaporte: passaporte.trim() || null,
-      datanascimento: datanascimento || null,
-      sexo: sexo || null,
+      rg: rg.trim() || undefined,
+      passaporte: passaporte.trim() || undefined,
+      datanascimento: datanascimento || undefined,
+      sexo: sexo || undefined,
       nacionalidade: nacionalidade.trim() || 'Brasileira',
-      profissao: profissao.trim() || null,
+      profissao: profissao.trim() || undefined,
 
       telefone: telefone.trim(),
       whatsapp: whatsapp.trim() || telefone.trim(),
-      email: email.trim() || null,
-      cep: cep.trim() || null,
-      endereco: endereco.trim() || null,
-      numero: numero.trim() || null,
+      email: email.trim() || undefined,
+      cep: cep.trim() || undefined,
+      endereco: endereco.trim() || undefined,
+      numero: numero.trim() || undefined,
       cidade: cidade.trim() || 'Campo Grande',
       estado: estado.trim() || 'MS',
 
-      ultimaprocedencia: ultimaprocedencia.trim() || null,
-      proximodestino: proximodestino.trim() || null,
-      cpfresponsavelmenor: cpfresponsavelmenor.trim() || null,
-      alergias_restricoes: alergias_restricoes.trim() || null,
-      solicitacoes_especiais: solicitacoes_especiais.trim() || null,
-      observacoes: observacoes.trim() || null,
+      ultimaprocedencia: ultimaprocedencia.trim() || undefined,
+      proximodestino: proximodestino.trim() || undefined,
+      cpfresponsavelmenor: cpfresponsavelmenor.trim() || undefined,
+      alergias_restricoes: alergias_restricoes.trim() || undefined,
+      solicitacoes_especiais: solicitacoes_especiais.trim() || undefined,
+      observacoes: observacoes.trim() || undefined,
     };
 
     setSalvando(true);
@@ -214,7 +239,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
       <div className="bg-white rounded-2xl border border-[#c1c9bf] shadow-2xl max-w-3xl w-full my-auto flex flex-col max-h-[92vh] overflow-hidden">
-        
         {/* Cabeçalho */}
         <div className="bg-[#053d1e] text-white px-6 py-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
@@ -244,7 +268,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
 
         {/* Formulário com Rolagem Interna */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6 text-xs">
-          
           {erroValidacao && (
             <div className="bg-red-50 text-red-700 border border-red-200 rounded-xl p-3.5 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
@@ -262,11 +285,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
-              {/* Nome Completo */}
               <div className="sm:col-span-8">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Nome Completo *
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Nome Completo *</label>
                 <input
                   type="text"
                   required
@@ -277,11 +297,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Data de Nascimento */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Data de Nascimento
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Data de Nascimento</label>
                 <input
                   type="date"
                   value={datanascimento}
@@ -290,11 +307,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* CPF */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  CPF
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">CPF</label>
                 <input
                   type="text"
                   placeholder="000.000.000-00"
@@ -304,11 +318,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* RG */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  RG / Órgão Emissor
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">RG / Órgão Emissor</label>
                 <input
                   type="text"
                   placeholder="Ex: 1234567 SSP/MS"
@@ -318,11 +329,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Passaporte */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Passaporte (Estrangeiros)
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Passaporte (Estrangeiros)</label>
                 <input
                   type="text"
                   placeholder="Ex: FP123456"
@@ -332,11 +340,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Sexo */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Sexo / Gênero
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Sexo / Gênero</label>
                 <select
                   value={sexo}
                   onChange={(e) => setSexo(e.target.value)}
@@ -348,11 +353,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 </select>
               </div>
 
-              {/* Nacionalidade */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Nacionalidade
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Nacionalidade</label>
                 <input
                   type="text"
                   placeholder="Brasileira"
@@ -362,11 +364,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Profissão */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Profissão / Ocupação
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Profissão / Ocupação</label>
                 <input
                   type="text"
                   placeholder="Ex: Engenheiro, Produtor, etc."
@@ -388,11 +387,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
-              {/* Telefone */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Telefone Principal *
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Telefone Principal *</label>
                 <input
                   type="text"
                   required
@@ -403,7 +399,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* WhatsApp */}
               <div className="sm:col-span-4">
                 <div className="flex items-center justify-between mb-1">
                   <label className="font-semibold text-slate-700">WhatsApp</label>
@@ -427,11 +422,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* E-mail */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  E-mail
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">E-mail</label>
                 <input
                   type="email"
                   placeholder="hospede@email.com"
@@ -441,7 +433,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* CEP */}
               <div className="sm:col-span-3">
                 <div className="flex items-center justify-between mb-1">
                   <label className="font-semibold text-slate-700">CEP</label>
@@ -460,11 +451,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Endereço / Logradouro */}
               <div className="sm:col-span-5">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Endereço / Logradouro & Bairro
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Endereço / Logradouro & Bairro</label>
                 <input
                   type="text"
                   placeholder="Rua, Bairro"
@@ -474,11 +462,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Número / Lote / Apto */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  N.º / Lote / Apto
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">N.º / Lote / Apto</label>
                 <input
                   type="text"
                   placeholder="Ex: 123, Lt 4, Apto 201"
@@ -488,11 +473,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Cidade */}
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Cidade
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Cidade</label>
                 <input
                   type="text"
                   placeholder="Campo Grande"
@@ -502,11 +484,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Estado */}
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Estado (UF)
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Estado (UF)</label>
                 <select
                   value={estado}
                   onChange={(e) => setEstado(e.target.value)}
@@ -532,11 +511,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
-              {/* Última Procedência */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Última Procedência (De onde veio)
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Última Procedência (De onde veio)</label>
                 <input
                   type="text"
                   placeholder="Ex: São Paulo - SP"
@@ -546,11 +522,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Próximo Destino */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Próximo Destino (Para onde vai)
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Próximo Destino (Para onde vai)</label>
                 <input
                   type="text"
                   placeholder="Ex: Bonito - MS"
@@ -560,11 +533,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Responsável Menor */}
               <div className="sm:col-span-4">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  CPF Responsável (se menor)
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">CPF Responsável (se menor)</label>
                 <input
                   type="text"
                   placeholder="000.000.000-00"
@@ -574,7 +544,6 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Alergias / Restrições Alimentares */}
               <div className="sm:col-span-6">
                 <label className="block font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
                   <Heart className="w-3.5 h-3.5 text-rose-500" />
@@ -589,11 +558,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Solicitações Especiais */}
               <div className="sm:col-span-6">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Solicitações Especiais do Hóspede
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Solicitações Especiais do Hóspede</label>
                 <textarea
                   rows={2}
                   placeholder="Ex: Quarto no térreo, berço extra, travesseiros adicionais..."
@@ -603,11 +569,8 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
                 />
               </div>
 
-              {/* Observações Gerais */}
               <div className="sm:col-span-12">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Observações Internas da Administração
-                </label>
+                <label className="block font-semibold text-slate-700 mb-1">Observações Internas da Administração</label>
                 <textarea
                   rows={2}
                   placeholder="Anotações gerais do hotel sobre este hóspede ou histórico de preferências..."
@@ -622,9 +585,7 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
 
         {/* Rodapé de Ações */}
         <div className="bg-slate-50 border-t border-slate-200 px-6 py-3.5 flex items-center justify-between shrink-0">
-          <div className="text-[11px] text-slate-500">
-            * Campos marcados são de preenchimento obrigatório.
-          </div>
+          <div className="text-[11px] text-slate-500">* Campos marcados são de preenchimento obrigatório.</div>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -654,9 +615,7 @@ export const ModalCadastroHospede: React.FC<ModalCadastroHospedeProps> = ({
             </button>
           </div>
         </div>
-
       </div>
     </div>
   );
 };
-

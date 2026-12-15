@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { CalendarCheck, Search, Sparkles, CheckCircle2, Play } from 'lucide-react';
-import { useHotel } from '../contextos/ContextoHotel';
+import { CalendarCheck, CheckCircle2, Play, Search, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CardQuarto } from '../componentes/quartos/CardQuarto';
+import { useHotel } from '../contextos/ContextoHotel';
+import { reservaService } from '../servicos/api';
 import { Quarto, Reserva, StatusQuarto } from '../tipos';
 import { calcularStatusQuarto } from '../utilitarios/calculoSituacaoQuarto';
-import { ReservaService } from '../servicos/api/ReservaService';
 
 type QuartoEnriquecido = Quarto & {
   statusCalculado: string;
@@ -12,13 +12,11 @@ type QuartoEnriquecido = Quarto & {
   proximaReserva: Reserva | null;
 };
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (Supabase)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
 };
 
-// Converte string YYYY-MM-DD para Date local às 12:00 (evita recuo de dia por fuso UTC)
 const parseDataLocalMeioDia = (dataStr: string): Date => {
   if (!dataStr) return new Date();
   const limpa = String(dataStr).slice(0, 10);
@@ -28,7 +26,62 @@ const parseDataLocalMeioDia = (dataStr: string): Date => {
 };
 
 export const PaginaStatusQuartos: React.FC = () => {
-  const { quartos, atualizarStatusQuarto, carregando: carregandoQuartos, erro: erroQuartos } = useHotel();
+  const {
+    quartos,
+    reservas: reservasContexto,
+    atualizarStatusQuarto,
+    carregando: carregandoQuartos,
+    erro: erroQuartos,
+  } = useHotel();
+
+  const [filtroStatus, setFiltroStatus] = useState<string>('TODOS');
+  const [dataConsulta, setDataConsulta] = useState<string>(() => {
+    const hoje = new Date();
+    const ano = hoje.getFullYear();
+    const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+    const dia = String(hoje.getDate()).padStart(2, '0');
+    return `${ano}-${mes}-${dia}`;
+  });
+
+  // Fallback sob demanda apenas se o usuário consultar uma data fora da janela em memória (-60 a +365 dias)
+  const [reservasExtrasPeriodo, setReservasExtrasPeriodo] = useState<Reserva[] | null>(null);
+  const [carregandoDataExtra, setCarregandoDataExtra] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!dataConsulta) return;
+
+    const hoje = new Date();
+    const limitePassado = new Date(hoje);
+    limitePassado.setDate(hoje.getDate() - 55);
+    const limiteFuturo = new Date(hoje);
+    limiteFuturo.setDate(hoje.getDate() + 360);
+
+    const dataAlvo = parseDataLocalMeioDia(dataConsulta);
+    const dentroDaJanelaMemoria = dataAlvo >= limitePassado && dataAlvo <= limiteFuturo;
+
+    if (dentroDaJanelaMemoria) {
+      setReservasExtrasPeriodo(null);
+      return;
+    }
+
+    let ativo = true;
+    const buscarDataForaJanela = async () => {
+      setCarregandoDataExtra(true);
+      try {
+        const res = await reservaService.listarPorPeriodo(dataConsulta, dataConsulta);
+        if (ativo && res.sucesso && Array.isArray(res.dados)) {
+          setReservasExtrasPeriodo(res.dados);
+        }
+      } finally {
+        if (ativo) setCarregandoDataExtra(false);
+      }
+    };
+
+    buscarDataForaJanela();
+    return () => {
+      ativo = false;
+    };
+  }, [dataConsulta]);
 
   const quartosFisicos = useMemo(() => {
     return (quartos || []).filter((q: any) => {
@@ -40,25 +93,8 @@ export const PaginaStatusQuartos: React.FC = () => {
     });
   }, [quartos]);
 
-  const [reservas, setReservas] = useState<Reserva[]>([]);
-  const [carregandoReservas, setCarregandoReservas] = useState<boolean>(true);
-  const [erroReservas, setErroReservas] = useState<string | null>(null);
-
-  // Estados locais
-  const [filtroStatus, setFiltroStatus] = useState<string>('TODOS');
-
-  // Campo de data para consulta (padrão: hoje local)
-  const [dataConsulta, setDataConsulta] = useState<string>(() => {
-    const hoje = new Date();
-    const ano = hoje.getFullYear();
-    const mes = String(hoje.getMonth() + 1).padStart(2, '0');
-    const dia = String(hoje.getDate()).padStart(2, '0');
-    return `${ano}-${mes}-${dia}`;
-  });
-
   const obterIdQuarto = (quarto: any) => String(getVal(quarto, 'quartoid', 'quartoId') || quarto?.id || '');
 
-  // Formatação de data (igual ao Dashboard)
   const formatarDataSemFuso = (data: string): string => {
     if (!data) return '';
     if (data.includes('/')) return data;
@@ -67,46 +103,34 @@ export const PaginaStatusQuartos: React.FC = () => {
     return data;
   };
 
-  // Busca as reservas do banco (excluindo CANCELADA, CONCLUIDA, CREDITO e DAY_USE)
-  useEffect(() => {
-    const buscarReservasReais = async () => {
-      try {
-        const reservaService = new ReservaService();
-        const resultado = await reservaService.listar();
+  // Agrupa reservas ativas por quarto em uma única passada O(N)
+  const reservasPorQuartoMap = useMemo(() => {
+    const fonte = reservasExtrasPeriodo ?? reservasContexto ?? [];
+    const mapa = new Map<string, Reserva[]>();
 
-        if (resultado.sucesso && resultado.dados) {
-          const reservasAtivas = (resultado.dados as any[]).filter((r: any) => {
-            const st = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase().trim();
-            const tipo = String(getVal(r, 'tipoatendimento', 'tipoAtendimento') || '').toUpperCase().trim();
-            const ativo = getVal(r, 'ativo', 'ativo') !== false;
+    for (const r of fonte as any[]) {
+      const st = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase().trim();
+      const tipo = String(getVal(r, 'tipoatendimento', 'tipoAtendimento') || '').toUpperCase().trim();
+      const ativo = getVal(r, 'ativo', 'ativo') !== false;
 
-            // Reservas em CREDITO já liberaram o quarto físico e não ocupam acomodação
-            return (
-              ativo &&
-              st !== 'CANCELADA' &&
-              st !== 'CONCLUIDA' &&
-              st !== 'CREDITO' &&
-              tipo !== 'DAY_USE'
-            );
-          }) as Reserva[];
-
-          setReservas(reservasAtivas);
-        } else {
-          setErroReservas(resultado.erro || 'Erro ao buscar reservas');
-        }
-      } catch (error: any) {
-        setErroReservas(error.message || 'Falha na conexão');
-      } finally {
-        setCarregandoReservas(false);
+      if (!ativo || st === 'CANCELADA' || st === 'CONCLUIDA' || st === 'CREDITO' || tipo === 'DAY_USE') {
+        continue;
       }
-    };
 
-    buscarReservasReais();
-  }, []);
+      const qId = String(getVal(r, 'quartoid', 'quartoId') || '');
+      if (!qId) continue;
 
-  // CÁLCULO DINÂMICO USANDO A DATA CONSULTA
+      const lista = mapa.get(qId);
+      if (lista) lista.push(r);
+      else mapa.set(qId, [r]);
+    }
+
+    return mapa;
+  }, [reservasExtrasPeriodo, reservasContexto]);
+
+  // Cálculo dinâmico de status por quarto
   const quartosEnriquecidos: QuartoEnriquecido[] = useMemo(() => {
-    if (!quartosFisicos || !reservas) return [];
+    if (!quartosFisicos.length) return [];
 
     const dataRef = parseDataLocalMeioDia(dataConsulta);
 
@@ -124,11 +148,7 @@ export const PaginaStatusQuartos: React.FC = () => {
       }
 
       const idQuarto = obterIdQuarto(quarto);
-      const reservasDoQuarto = reservas.filter((r: any) => {
-        const st = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase().trim();
-        if (st === 'CREDITO' || st === 'CANCELADA' || st === 'CONCLUIDA') return false;
-        return String(getVal(r, 'quartoid', 'quartoId')) === idQuarto;
-      });
+      const reservasDoQuarto = reservasPorQuartoMap.get(idQuarto) || [];
 
       const { status, reservaAtiva, proximaReserva } = calcularStatusQuarto(
         reservasDoQuarto,
@@ -136,16 +156,14 @@ export const PaginaStatusQuartos: React.FC = () => {
         qStatus as StatusQuarto
       );
 
-      // Se o cálculo para a data selecionada não encontrou reserva ativa (ex: reserva suspensa em CREDITO),
-      // limpa os dados residuais de ocupação para o CardQuarto exibir corretamente como DISPONÍVEL
       const temOcupacaoValida = Boolean(reservaAtiva || proximaReserva);
       const reservaExibicao = reservaAtiva || proximaReserva;
 
       const hospedeNomeCalculado = temOcupacaoValida
         ? (getVal(reservaExibicao, 'hospedenome', 'hospedeNome') ||
-           getVal(reservaExibicao, 'hospedeatualnome', 'hospedeAtualNome') ||
-           getVal(quarto, 'hospedeatualnome', 'hospedeAtualNome') ||
-           '')
+          getVal(reservaExibicao, 'hospedeatualnome', 'hospedeAtualNome') ||
+          getVal(quarto, 'hospedeatualnome', 'hospedeAtualNome') ||
+          '')
         : '';
 
       return {
@@ -160,35 +178,70 @@ export const PaginaStatusQuartos: React.FC = () => {
         reservaAtualId: temOcupacaoValida ? getVal(reservaExibicao, 'reservaid', 'reservaId') : null,
       };
     });
-  }, [quartosFisicos, reservas, dataConsulta]);
+  }, [quartosFisicos, reservasPorQuartoMap, dataConsulta]);
 
-  // CONTAGENS
-  const totalQuartos = quartosEnriquecidos.length || 0;
-  const disponiveis = quartosEnriquecidos.filter((q) => q.statusCalculado === 'DISPONIVEL').length;
-  const aLimpar = quartosEnriquecidos.filter((q) => q.statusCalculado === 'A_LIMPAR').length;
-  const emLimpeza = quartosEnriquecidos.filter((q) => q.statusCalculado === 'EM_LIMPEZA').length;
-  const reservados = quartosEnriquecidos.filter((q) => q.statusCalculado === 'RESERVADO').length;
-  const ocupados = quartosEnriquecidos.filter((q) => q.statusCalculado === 'OCUPADO').length;
-  const agCheckin = quartosEnriquecidos.filter((q) => q.statusCalculado === 'AGUARDANDO_CHECKIN').length;
-  const manutencao = quartosEnriquecidos.filter((q) => q.statusCalculado === 'MANUTENCAO').length;
+  // Contagens calculadas em uma única passada
+  const contagens = useMemo(() => {
+    let disponiveis = 0;
+    let aLimpar = 0;
+    let emLimpeza = 0;
+    let reservados = 0;
+    let ocupados = 0;
+    let agCheckin = 0;
+    let manutencao = 0;
 
-  // FILTRAGEM E ORDENAÇÃO
-  const quartosFiltrados = quartosEnriquecidos
-    .filter((q) => {
-      if (filtroStatus === 'TODOS') return true;
-      return q.statusCalculado === filtroStatus;
-    })
-    .sort((quartoA, quartoB) => {
-      const prioridade = (status: string) => {
-        if (status === 'A_LIMPAR') return 3;
-        if (status === 'EM_LIMPEZA') return 2;
-        if (status === 'OCUPADO') return 1;
-        return 0;
-      };
-      return prioridade(quartoB.statusCalculado) - prioridade(quartoA.statusCalculado);
-    });
+    for (const q of quartosEnriquecidos) {
+      switch (q.statusCalculado) {
+        case 'DISPONIVEL':
+          disponiveis++;
+          break;
+        case 'A_LIMPAR':
+          aLimpar++;
+          break;
+        case 'EM_LIMPEZA':
+          emLimpeza++;
+          break;
+        case 'RESERVADO':
+          reservados++;
+          break;
+        case 'OCUPADO':
+          ocupados++;
+          break;
+        case 'AGUARDANDO_CHECKIN':
+          agCheckin++;
+          break;
+        case 'MANUTENCAO':
+          manutencao++;
+          break;
+      }
+    }
 
-  if (carregandoQuartos || carregandoReservas) {
+    return {
+      totalQuartos: quartosEnriquecidos.length,
+      disponiveis,
+      aLimpar,
+      emLimpeza,
+      reservados,
+      ocupados,
+      agCheckin,
+      manutencao,
+    };
+  }, [quartosEnriquecidos]);
+
+  const quartosFiltrados = useMemo(() => {
+    const prioridade = (status: string) => {
+      if (status === 'A_LIMPAR') return 3;
+      if (status === 'EM_LIMPEZA') return 2;
+      if (status === 'OCUPADO') return 1;
+      return 0;
+    };
+
+    return quartosEnriquecidos
+      .filter((q) => filtroStatus === 'TODOS' || q.statusCalculado === filtroStatus)
+      .sort((a, b) => prioridade(b.statusCalculado) - prioridade(a.statusCalculado));
+  }, [quartosEnriquecidos, filtroStatus]);
+
+  if (carregandoQuartos) {
     return (
       <div className="flex items-center justify-center h-64">
         <p className="text-gray-500">Carregando dados...</p>
@@ -196,18 +249,17 @@ export const PaginaStatusQuartos: React.FC = () => {
     );
   }
 
-  if (erroQuartos || erroReservas) {
+  if (erroQuartos) {
     return (
       <div className="flex flex-col items-center justify-center h-64 text-red-600">
         <p className="font-semibold">Erro:</p>
-        <p className="text-sm">{erroQuartos || erroReservas}</p>
+        <p className="text-sm">{erroQuartos}</p>
       </div>
     );
   }
 
   return (
     <div className="space-y-6 p-4 max-w-7xl mx-auto">
-
       {/* 1. CONSULTA DE DISPONIBILIDADE POR DATA */}
       <div className="bg-white border border-[#e5e7eb] rounded-2xl p-4 shadow-xs">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
@@ -231,6 +283,7 @@ export const PaginaStatusQuartos: React.FC = () => {
             <span className="font-semibold text-[#245437]">
               {formatarDataSemFuso(dataConsulta)}
             </span>
+            {carregandoDataExtra && <span className="ml-2 text-amber-700">(buscando período...)</span>}
           </div>
         </div>
       </div>
@@ -244,7 +297,7 @@ export const PaginaStatusQuartos: React.FC = () => {
                 Status dos Quartos & Limpeza
               </h2>
               <span className="text-xs font-bold text-[#245437] bg-[#f0fdf4] px-2.5 py-0.5 rounded-full border border-[#bbf7d0]">
-                {totalQuartos} Quartos
+                {contagens.totalQuartos} Quartos
               </span>
             </div>
             <p className="text-xs text-[#6b7280] mt-1">
@@ -256,83 +309,75 @@ export const PaginaStatusQuartos: React.FC = () => {
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <button
                 onClick={() => setFiltroStatus('TODOS')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'TODOS'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'TODOS'
                     ? 'bg-[#245437] text-white shadow-xs'
                     : 'bg-[#f3f4f6] text-[#4b5563] hover:bg-[#e5e7eb]'
-                }`}
+                  }`}
               >
-                Todos ({totalQuartos})
+                Todos ({contagens.totalQuartos})
               </button>
               <button
                 onClick={() => setFiltroStatus('A_LIMPAR')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'A_LIMPAR'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'A_LIMPAR'
                     ? 'bg-[#d97706] text-white shadow-xs'
                     : 'bg-[#fff3dc] text-[#b45309] hover:bg-[#fde68a]'
-                }`}
+                  }`}
               >
-                A Limpar ({aLimpar})
+                A Limpar ({contagens.aLimpar})
               </button>
               <button
                 onClick={() => setFiltroStatus('EM_LIMPEZA')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'EM_LIMPEZA'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'EM_LIMPEZA'
                     ? 'bg-[#0284c7] text-white shadow-xs'
                     : 'bg-[#e0f2fe] text-[#0369a1] hover:bg-[#bae6fd]'
-                }`}
+                  }`}
               >
-                Em Limpeza ({emLimpeza})
+                Em Limpeza ({contagens.emLimpeza})
               </button>
               <button
                 onClick={() => setFiltroStatus('DISPONIVEL')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'DISPONIVEL'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'DISPONIVEL'
                     ? 'bg-[#166534] text-white shadow-xs'
                     : 'bg-[#dcfce7] text-[#166534] hover:bg-[#bbf7d0]'
-                }`}
+                  }`}
               >
-                Disponíveis ({disponiveis})
+                Disponíveis ({contagens.disponiveis})
               </button>
               <button
                 onClick={() => setFiltroStatus('OCUPADO')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'OCUPADO'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'OCUPADO'
                     ? 'bg-[#dc2626] text-white shadow-xs'
                     : 'bg-[#fee2e2] text-[#991b1b] hover:bg-[#fecaca]'
-                }`}
+                  }`}
               >
-                Ocupados ({ocupados})
+                Ocupados ({contagens.ocupados})
               </button>
               <button
                 onClick={() => setFiltroStatus('AGUARDANDO_CHECKIN')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'AGUARDANDO_CHECKIN'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'AGUARDANDO_CHECKIN'
                     ? 'bg-[#d97706] text-white shadow-xs'
                     : 'bg-[#fef3c7] text-[#92400e] hover:bg-[#fde68a]'
-                }`}
+                  }`}
               >
-                Aguardando ({agCheckin})
+                Aguardando ({contagens.agCheckin})
               </button>
               <button
                 onClick={() => setFiltroStatus('RESERVADO')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'RESERVADO'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'RESERVADO'
                     ? 'bg-[#2563eb] text-white shadow-xs'
                     : 'bg-[#dbeafe] text-[#1e40af] hover:bg-[#bfdbfe]'
-                }`}
+                  }`}
               >
-                Reservados ({reservados})
+                Reservados ({contagens.reservados})
               </button>
               <button
                 onClick={() => setFiltroStatus('MANUTENCAO')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
-                  filtroStatus === 'MANUTENCAO'
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${filtroStatus === 'MANUTENCAO'
                     ? 'bg-[#4b5563] text-white shadow-xs'
                     : 'bg-[#e5e7eb] text-[#374151] hover:bg-[#d1d5db]'
-                }`}
+                  }`}
               >
-                Manutenção ({manutencao})
+                Manutenção ({contagens.manutencao})
               </button>
             </div>
           </div>
@@ -423,7 +468,6 @@ export const PaginaStatusQuartos: React.FC = () => {
           )}
         </div>
       </div>
-
     </div>
   );
 };

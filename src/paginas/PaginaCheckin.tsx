@@ -1,26 +1,24 @@
-import React, { useState, useEffect } from 'react';
 import {
-  UserCheck,
-  Search,
+  AlertTriangle,
   CheckCircle2,
   Clock,
-  KeyRound,
-  Printer,
   FileText,
+  KeyRound,
   LoaderCircle,
-  AlertTriangle,
+  Printer,
+  Search,
+  UserCheck,
 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../contextos/ContextoHotel';
-import { obterClienteSupabase } from '../lib/supabaseCliente';
-import { FnrhService } from '../servicos/api/FnrhService';
+import { reservaService } from '../servicos/api';
 import {
-  formatarMoeda,
   formatarData,
+  formatarMoeda,
   obterDataHoraAtualLocal,
 } from '../utilitarios/formatadores';
 import { exportarTermoPasseiosPdf } from '../utilitarios/geradorTermoPasseiosPdf';
 
-// Helper universal para ler tanto camelCase quanto lowercase
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -29,6 +27,14 @@ const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
 const extrairDataIso = (valor: any): string => {
   if (!valor) return '';
   return String(valor).slice(0, 10);
+};
+
+const obterDataLocalHoje = (): string => {
+  const hoje = new Date();
+  const ano = hoje.getFullYear();
+  const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+  const dia = String(hoje.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
 };
 
 export const PaginaCheckin: React.FC = () => {
@@ -42,100 +48,110 @@ export const PaginaCheckin: React.FC = () => {
   const [carregandoCheckin, setCarregandoCheckin] = useState<boolean>(false);
   const [gerandoTermo, setGerandoTermo] = useState<boolean>(false);
 
-  // Estado para capturar e enviar o momento exato do Check-in
   const [checkinRealizadoEm, setCheckinRealizadoEm] = useState<string>(obterDataHoraAtualLocal());
 
-  // Atualiza a data/hora local toda vez que o atendente seleciona uma reserva diferente
   useEffect(() => {
     if (reservaSelecionada) {
       setCheckinRealizadoEm(obterDataHoraAtualLocal());
     }
   }, [reservaSelecionada]);
 
-  // Normalizar data do sistema (AAAA-MM-DD)
-  const dataHojeStr = dataSistema ? extrairDataIso(dataSistema) : new Date().toISOString().slice(0, 10);
+  const dataHojeStr = dataSistema ? extrairDataIso(dataSistema) : obterDataLocalHoje();
 
-  // Normalizar a lista de reservas garantindo integridade dos campos da API .NET
-  const reservasNormalizadas = React.useMemo(() => {
-    return reservas.map((r: any) => {
-      const hospedeId = Number(getVal(r, 'hospedeid', 'hospedeId') || 0);
-      const quartoId = Number(getVal(r, 'quartoid', 'quartoId') || 0);
-      const reservaId = Number(getVal(r, 'reservaid', 'reservaId') || 0);
-      const codigo = String(getVal(r, 'codigo', 'codigo') || '').trim();
-
-      const hospedeObj = hospedes?.find((h: any) => Number(getVal(h, 'hospedeid', 'hospedeId')) === hospedeId);
-      const quartoObj = quartos?.find((q: any) => Number(getVal(q, 'quartoid', 'quartoId')) === quartoId);
-
-      const nomeHospede =
-        getVal(r, 'hospedenome', 'hospedeNome') ||
-        hospedeObj?.nomecompleto ||
-        `Hóspede #${hospedeId}`;
-
-      const telHospede =
-        getVal(r, 'hospedetelefone', 'hospedeTelefone') ||
-        hospedeObj?.telefone ||
-        hospedeObj?.whatsapp ||
-        'Não informado';
-
-      const numQuarto =
-        getVal(r, 'quartonumero', 'quartoNumero') ||
-        quartoObj?.numero ||
-        quartoObj?.codigoidentificador ||
-        '';
-
-      const codQuarto =
-        getVal(r, 'quartocodigo', 'quartoCodigo') ||
-        quartoObj?.codigoidentificador ||
-        quartoObj?.numero ||
-        '';
-
-      const catQuarto =
-        getVal(r, 'quartocategoria', 'quartoCategoria') ||
-        quartoObj?.categoria ||
-        '';
-
-      return {
-        ...r,
-        reservaid: reservaId,
-        reservaId: reservaId,
-        codigo: codigo || `RES-${reservaId}`,
-        Codigo: codigo || `RES-${reservaId}`,
-        quartoid: quartoId,
-        quartoId: quartoId,
-        QuartoId: quartoId,
-        hospedeid: hospedeId,
-        hospedeId: hospedeId,
-        HospedeId: hospedeId,
-        hospedeObj,
-        dataentrada: extrairDataIso(getVal(r, 'dataentrada', 'dataEntrada')),
-        datasaida: extrairDataIso(getVal(r, 'datasaida', 'dataSaida')),
-        statusreserva: getVal(r, 'statusreserva', 'statusReserva') || '',
-        horarioprevistochegada: getVal(r, 'horarioprevistochegada', 'horarioPrevistoChegada') || '09:00',
-        valortotal: Number(getVal(r, 'valortotal', 'valorTotal') || 0),
-        valorpago: Number(getVal(r, 'valorpago', 'valorPago') || 0),
-        saldo: Number(getVal(r, 'saldo', 'saldo') || 0),
-        adultos: Number(getVal(r, 'adultos', 'adultos') || 1),
-        criancas: Number(getVal(r, 'criancas', 'criancas') || 0),
-        hospedenome: nomeHospede,
-        hospedetelefone: telHospede,
-        quartonumero: numQuarto,
-        quartocodigo: codQuarto,
-        quartocategoria: catQuarto,
-      };
+  // Mapas O(1) para hóspedes e quartos
+  const hospedesMap = useMemo(() => {
+    const map = new Map<number, any>();
+    (hospedes || []).forEach((h: any) => {
+      map.set(Number(getVal(h, 'hospedeid', 'hospedeId')), h);
     });
-  }, [reservas, hospedes, quartos]);
+    return map;
+  }, [hospedes]);
 
-  // Reservas aguardando check-in (status PRE_RESERVA ou RESERVADO e data de entrada <= data de hoje)
-  const reservasAguardando = React.useMemo(() => {
-    return reservasNormalizadas.filter((r: any) => {
-      const status = r.statusreserva;
-      const statusValido = status === 'PRE_RESERVA' || status === 'RESERVADO';
-      const dataValida = r.dataentrada <= dataHojeStr;
-      return statusValido && dataValida;
+  const quartosMap = useMemo(() => {
+    const map = new Map<number, any>();
+    (quartos || []).forEach((q: any) => {
+      map.set(Number(getVal(q, 'quartoid', 'quartoId')), q);
     });
-  }, [reservasNormalizadas, dataHojeStr]);
+    return map;
+  }, [quartos]);
 
-  const reservasFiltradas = React.useMemo(() => {
+  // Normaliza apenas as reservas pendentes de check-in
+  const reservasAguardando = useMemo(() => {
+    return (reservas || [])
+      .filter((r: any) => {
+        const status = String(getVal(r, 'statusreserva', 'statusReserva') || '').toUpperCase();
+        const dEntrada = extrairDataIso(getVal(r, 'dataentrada', 'dataEntrada'));
+        return (status === 'PRE_RESERVA' || status === 'RESERVADO') && Boolean(dEntrada && dEntrada <= dataHojeStr);
+      })
+      .map((r: any) => {
+        const hospedeId = Number(getVal(r, 'hospedeid', 'hospedeId') || 0);
+        const quartoId = Number(getVal(r, 'quartoid', 'quartoId') || 0);
+        const reservaId = Number(getVal(r, 'reservaid', 'reservaId') || 0);
+        const codigo = String(getVal(r, 'codigo', 'codigo') || '').trim();
+
+        const hospedeObj = hospedesMap.get(hospedeId);
+        const quartoObj = quartosMap.get(quartoId);
+
+        const nomeHospede =
+          getVal(r, 'hospedenome', 'hospedeNome') ||
+          hospedeObj?.nomecompleto ||
+          `Hóspede #${hospedeId}`;
+
+        const telHospede =
+          getVal(r, 'hospedetelefone', 'hospedeTelefone') ||
+          hospedeObj?.telefone ||
+          hospedeObj?.whatsapp ||
+          'Não informado';
+
+        const numQuarto =
+          getVal(r, 'quartonumero', 'quartoNumero') ||
+          quartoObj?.numero ||
+          quartoObj?.codigoidentificador ||
+          '';
+
+        const codQuarto =
+          getVal(r, 'quartocodigo', 'quartoCodigo') ||
+          quartoObj?.codigoidentificador ||
+          quartoObj?.numero ||
+          '';
+
+        const catQuarto =
+          getVal(r, 'quartocategoria', 'quartoCategoria') ||
+          quartoObj?.categoria ||
+          '';
+
+        return {
+          ...r,
+          reservaid: reservaId,
+          reservaId: reservaId,
+          codigo: codigo || `RES-${reservaId}`,
+          Codigo: codigo || `RES-${reservaId}`,
+          quartoid: quartoId,
+          quartoId: quartoId,
+          QuartoId: quartoId,
+          hospedeid: hospedeId,
+          hospedeId: hospedeId,
+          HospedeId: hospedeId,
+          hospedeObj,
+          dataentrada: extrairDataIso(getVal(r, 'dataentrada', 'dataEntrada')),
+          datasaida: extrairDataIso(getVal(r, 'datasaida', 'dataSaida')),
+          statusreserva: getVal(r, 'statusreserva', 'statusReserva') || '',
+          horarioprevistochegada: getVal(r, 'horarioprevistochegada', 'horarioPrevistoChegada') || '09:00',
+          valortotal: Number(getVal(r, 'valortotal', 'valorTotal') || 0),
+          valorpago: Number(getVal(r, 'valorpago', 'valorPago') || 0),
+          saldo: Number(getVal(r, 'saldo', 'saldo') || 0),
+          adultos: Number(getVal(r, 'adultos', 'adultos') || 1),
+          criancas: Number(getVal(r, 'criancas', 'criancas') || 0),
+          hospedenome: nomeHospede,
+          hospedetelefone: telHospede,
+          quartonumero: numQuarto,
+          quartocodigo: codQuarto,
+          quartocategoria: catQuarto,
+        };
+      });
+  }, [reservas, hospedesMap, quartosMap, dataHojeStr]);
+
+  const reservasFiltradas = useMemo(() => {
     if (!busca.trim()) return reservasAguardando;
     const termo = busca.toLowerCase();
     return reservasAguardando.filter((r: any) => {
@@ -148,52 +164,26 @@ export const PaginaCheckin: React.FC = () => {
     });
   }, [reservasAguardando, busca]);
 
-  // Gera e baixa o Termo de Ciência e Responsabilidade de Passeios com dados do titular preenchidos
+  // Gera o Termo de Responsabilidade usando exclusivamente a API .NET
   const handleImprimirTermoResponsabilidade = async (reservaAlvo: any) => {
     if (!reservaAlvo) return;
     setGerandoTermo(true);
     try {
       const resId = Number(reservaAlvo.reservaid ?? reservaAlvo.reservaId);
       const hospId = Number(reservaAlvo.hospedeid ?? reservaAlvo.hospedeId);
-      const cadId = Number(getVal(reservaAlvo, 'cadastroid', 'cadastroId') || 0);
 
-      const hospedeCompleto =
-        reservaAlvo.hospedeObj ||
-        hospedes?.find((h: any) => Number(getVal(h, 'hospedeid', 'hospedeId')) === hospId) ||
-        null;
+      const hospedeCompleto = reservaAlvo.hospedeObj || hospedesMap.get(hospId) || null;
 
-      // Busca acompanhantes vinculados para listar no termo
       let listaAcompanhantes: any[] = getVal(reservaAlvo, 'acompanhantes', 'acompanhantes') || [];
 
-      if (listaAcompanhantes.length === 0) {
+      if (listaAcompanhantes.length === 0 && resId > 0) {
         try {
-          const resFnrh = await FnrhService.listarCadastrosFnrh().catch(() => ({ sucesso: false, dados: [] }));
-          if (resFnrh?.dados && Array.isArray(resFnrh.dados)) {
-            const fichaMatch = resFnrh.dados.find(
-              (c: any) =>
-                Number(getVal(c, 'reservaid', 'reservaId')) === resId ||
-                (cadId > 0 && Number(getVal(c, 'cadastroid', 'cadastroId')) === cadId)
-            );
-            if (fichaMatch) {
-              listaAcompanhantes = getVal(fichaMatch, 'acompanhantes', 'acompanhantes') || [];
-            }
-          }
-
-          if (listaAcompanhantes.length === 0) {
-            const supabase = obterClienteSupabase();
-            if (supabase) {
-              const { data } = await supabase
-                .from('acompanhante')
-                .select('*')
-                .eq('reservaid', resId)
-                .eq('ativo', true);
-              if (data && data.length > 0) {
-                listaAcompanhantes = data;
-              }
-            }
+          const resApi = await reservaService.listarAcompanhantesPorReserva(resId);
+          if (resApi.sucesso && Array.isArray(resApi.dados)) {
+            listaAcompanhantes = resApi.dados;
           }
         } catch (err) {
-          console.warn('[PaginaCheckin] Aviso ao carregar acompanhantes para o termo:', err);
+          console.warn('[PaginaCheckin] Aviso ao carregar acompanhantes da API para o termo:', err);
         }
       }
 
@@ -233,7 +223,9 @@ export const PaginaCheckin: React.FC = () => {
       const idParaCheckin = Number(reservaItem.reservaid ?? reservaItem.reservaId);
 
       const dataHoraLocal = checkinRealizadoEm
-        ? (checkinRealizadoEm.length === 16 ? `${checkinRealizadoEm}:00` : checkinRealizadoEm)
+        ? checkinRealizadoEm.length === 16
+          ? `${checkinRealizadoEm}:00`
+          : checkinRealizadoEm
         : obterDataHoraAtualLocal() + ':00';
 
       const dadosParaEnvio = {
@@ -343,11 +335,10 @@ export const PaginaCheckin: React.FC = () => {
                       setFeedbackErro(null);
                       setReservaSelecionada(res);
                     }}
-                    className={`bg-white border rounded-2xl p-4 transition-all cursor-pointer ${
-                      selecionado
+                    className={`bg-white border rounded-2xl p-4 transition-all cursor-pointer ${selecionado
                         ? 'border-2 border-[#053d1e] bg-[#b8f0c2]/10 ring-2 ring-[#053d1e]/20 shadow-md'
                         : 'border-[#c1c9bf] hover:border-[#053d1e] hover:shadow-xs'
-                    }`}
+                      }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#e1e3e4]">
                       <div className="flex items-center gap-2">
@@ -385,9 +376,8 @@ export const PaginaCheckin: React.FC = () => {
                       <div>
                         <span className="text-[#717971] text-[10px] block">Saldo a Cobrar:</span>
                         <span
-                          className={`font-bold ${
-                            res.saldo > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'
-                          }`}
+                          className={`font-bold ${res.saldo > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'
+                            }`}
                         >
                           {formatarMoeda(res.saldo)}
                         </span>
@@ -413,7 +403,8 @@ export const PaginaCheckin: React.FC = () => {
                 <p className="font-bold text-sm text-[#191c1d]">{reservaSelecionada.hospedenome}</p>
                 <p className="text-[#414941]">Tel: {reservaSelecionada.hospedetelefone || 'Não informado'}</p>
                 <p className="text-[#053d1e] font-semibold">
-                  Destinado: Quarto {reservaSelecionada.quartonumero} ({reservaSelecionada.quartocodigo}) • {reservaSelecionada.quartocategoria}
+                  Destinado: Quarto {reservaSelecionada.quartonumero} ({reservaSelecionada.quartocodigo}) •{' '}
+                  {reservaSelecionada.quartocategoria}
                 </p>
               </div>
 
@@ -474,11 +465,10 @@ export const PaginaCheckin: React.FC = () => {
                 <button
                   onClick={() => handleEfetivarCheckin(reservaSelecionada)}
                   disabled={carregandoCheckin}
-                  className={`w-full py-3 rounded-xl font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98 ${
-                    carregandoCheckin
+                  className={`w-full py-3 rounded-xl font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98 ${carregandoCheckin
                       ? 'bg-[#053d1e]/60 cursor-not-allowed text-white/80'
                       : 'bg-[#053d1e] hover:bg-[#225533] text-white'
-                  }`}
+                    }`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   {carregandoCheckin ? 'Processando...' : 'Efetivar Check-in & Entregar Chave'}

@@ -1,21 +1,17 @@
-import React, { useState } from 'react';
 import {
-  X,
-  Bed,
-  User,
-  Calendar,
-  DollarSign,
-  Lock,
-  CheckCircle2,
-  Wrench,
-  AlertTriangle,
   ArrowRight,
+  Bed,
+  CheckCircle2,
   Plus,
   Sparkles,
+  User,
+  Wrench,
+  X,
 } from 'lucide-react';
-import { Quarto, Reserva } from '../../tipos';
-import { formatarMoeda, formatarData } from '../../utilitarios/formatadores';
+import React, { useState } from 'react';
 import { useHotel } from '../../contextos/ContextoHotel';
+import { Quarto } from '../../tipos';
+import { formatarData, formatarMoeda } from '../../utilitarios/formatadores';
 
 interface ModalDetalhesQuartoProps {
   quarto: Quarto | null;
@@ -43,7 +39,6 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
     reservas,
     atualizarStatusQuarto,
     realizarCheckin,
-    realizarCheckout,
     navegarPara,
   } = useHotel();
 
@@ -61,7 +56,6 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
   const quartoCapCriancas = Number(getVal(quarto, ['capacidadecriancas', 'CapacidadeCriancas']) || 0);
   const quartoComodidades = getVal(quarto, ['comodidades', 'Comodidades']) || [];
 
-  // Busca a reserva atual ou futura associada
   const reservaAtual = reservas.find(
     (r) =>
       String(r.quartoid) === String(getVal(quarto, ['quartoid', 'QuartoId'])) &&
@@ -72,8 +66,8 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
 
   const handleCheckin = async () => {
     if (reservaAtual) {
-      const res = realizarCheckin(reservaAtual.reservaid);
-      setFeedback((await res).mensagem);
+      const res = await realizarCheckin(reservaAtual.reservaid);
+      setFeedback(res.mensagem);
       setTimeout(() => {
         setFeedback(null);
         onFechar();
@@ -81,15 +75,9 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
     }
   };
 
-  const handleCheckout = async () => {
-    if (reservaAtual) {
-      const res = realizarCheckout(reservaAtual.reservaid);
-      setFeedback((await res).mensagem);
-      setTimeout(() => {
-        setFeedback(null);
-        onFechar();
-      }, 1500);
-    }
+  const handleIrParaCheckout = () => {
+    onFechar();
+    navegarPara('checkout');
   };
 
   const handleAlternarBloqueio = () => {
@@ -136,6 +124,7 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onFechar}
             className="p-1 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
@@ -153,7 +142,6 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
 
         {/* Conteúdo */}
         <div className="p-6 overflow-y-auto space-y-6 flex-1">
-          {/* Status Geral */}
           <div className="flex items-center justify-between p-4 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4]">
             <div>
               <p className="text-xs text-[#717971] uppercase font-semibold">Status Operacional</p>
@@ -189,7 +177,6 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
             </div>
           </div>
 
-          {/* Dados da Reserva Ativa (se houver) */}
           {reservaAtual ? (
             <div className="border border-[#c1c9bf] rounded-xl p-4 bg-white space-y-4">
               <div className="flex items-center justify-between border-b border-[#e1e3e4] pb-3">
@@ -219,15 +206,11 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
                 </div>
                 <div>
                   <p className="text-[#717971]">Entrada</p>
-                  <p className="font-semibold text-[#191c1d] mt-0.5">
-                    {formatarData(reservaAtual.dataentrada)}
-                  </p>
+                  <p className="font-semibold text-[#191c1d] mt-0.5">{formatarData(reservaAtual.dataentrada)}</p>
                 </div>
                 <div>
                   <p className="text-[#717971]">Saída</p>
-                  <p className="font-semibold text-[#191c1d] mt-0.5">
-                    {formatarData(reservaAtual.datasaida)}
-                  </p>
+                  <p className="font-semibold text-[#191c1d] mt-0.5">{formatarData(reservaAtual.datasaida)}</p>
                 </div>
                 <div>
                   <p className="text-[#717971]">Ocupantes</p>
@@ -237,17 +220,11 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
                 </div>
                 <div>
                   <p className="text-[#717971]">Valor Total</p>
-                  <p className="font-bold text-[#053d1e] mt-0.5">
-                    {formatarMoeda(reservaAtual.valortotal)}
-                  </p>
+                  <p className="font-bold text-[#053d1e] mt-0.5">{formatarMoeda(reservaAtual.valortotal)}</p>
                 </div>
                 <div>
                   <p className="text-[#717971]">Saldo Pendente</p>
-                  <p
-                    className={`font-bold mt-0.5 ${
-                      reservaAtual.saldo > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'
-                    }`}
-                  >
+                  <p className={`font-bold mt-0.5 ${reservaAtual.saldo > 0 ? 'text-[#ba1a1a]' : 'text-[#137333]'}`}>
                     {formatarMoeda(reservaAtual.saldo)}
                   </p>
                 </div>
@@ -263,14 +240,11 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
           ) : (
             <div className="text-center py-6 border border-dashed border-[#c1c9bf] rounded-xl bg-[#f8f9fa]">
               <Bed className="w-8 h-8 text-[#717971] mx-auto mb-2 opacity-50" />
-              <p className="text-sm font-semibold text-[#191c1d]">
-                Quarto sem ocupação no momento
-              </p>
-              <p className="text-xs text-[#717971] mt-1">
-                Disponível para novas reservas e check-ins imediatos.
-              </p>
+              <p className="text-sm font-semibold text-[#191c1d]">Quarto sem ocupação no momento</p>
+              <p className="text-xs text-[#717971] mt-1">Disponível para novas reservas e check-ins imediatos.</p>
               {onNovaReservaParaQuarto && (
                 <button
+                  type="button"
                   onClick={() => {
                     onFechar();
                     onNovaReservaParaQuarto(quarto);
@@ -284,7 +258,6 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
             </div>
           )}
 
-          {/* Comodidades */}
           {Array.isArray(quartoComodidades) && quartoComodidades.length > 0 && (
             <div>
               <p className="text-xs font-semibold text-[#717971] uppercase tracking-wider mb-2">
@@ -308,12 +281,12 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
         <div className="px-6 py-4 bg-[#f8f9fa] border-t border-[#e1e3e4] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleAlternarBloqueio}
-              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                quartoStatus === 'MANUTENCAO'
+              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${quartoStatus === 'MANUTENCAO'
                   ? 'bg-[#4b5563] text-white border-[#4b5563] hover:bg-[#374151]'
                   : 'border-[#c1c9bf] hover:bg-[#e1e3e4] text-[#414941]'
-              }`}
+                }`}
             >
               <Wrench className="w-4 h-4" />
               {quartoStatus === 'MANUTENCAO' ? 'Liberar Quarto' : 'Manutenção'}
@@ -322,6 +295,7 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
             {quartoStatus === 'A_LIMPAR' && (
               <>
                 <button
+                  type="button"
                   onClick={() => handleMudarStatusLimpeza('EM_LIMPEZA')}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white transition-colors cursor-pointer shadow-xs"
                 >
@@ -329,6 +303,7 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
                   Iniciar Limpeza
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleMudarStatusLimpeza('DISPONIVEL')}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#166534] hover:bg-[#14532d] text-white transition-colors cursor-pointer shadow-xs"
                 >
@@ -340,6 +315,7 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
 
             {quartoStatus === 'EM_LIMPEZA' && (
               <button
+                type="button"
                 onClick={() => handleMudarStatusLimpeza('DISPONIVEL')}
                 className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#166534] hover:bg-[#14532d] text-white transition-colors cursor-pointer shadow-xs"
               >
@@ -350,6 +326,7 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
 
             {quartoStatus === 'DISPONIVEL' && !reservaAtual && (
               <button
+                type="button"
                 onClick={() => handleMudarStatusLimpeza('A_LIMPAR')}
                 className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#fff3dc] text-[#b45309] border border-[#fde68a] hover:bg-[#fde68a] transition-colors cursor-pointer"
               >
@@ -362,6 +339,7 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
           <div className="flex items-center gap-2">
             {(reservaAtual?.statusreserva === 'PRE_RESERVA' || reservaAtual?.statusreserva === 'RESERVADO') && (
               <button
+                type="button"
                 onClick={handleCheckin}
                 className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#053d1e] hover:bg-[#225533] text-white transition-colors shadow-xs cursor-pointer"
               >
@@ -372,15 +350,17 @@ export const ModalDetalhesQuarto: React.FC<ModalDetalhesQuartoProps> = ({
 
             {reservaAtual?.statusreserva === 'HOSPEDADO' && (
               <button
-                onClick={handleCheckout}
+                type="button"
+                onClick={handleIrParaCheckout}
                 className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#ba1a1a] hover:bg-[#93000a] text-white transition-colors shadow-xs cursor-pointer"
               >
                 <ArrowRight className="w-4 h-4" />
-                Realizar Check-out
+                Ir para Check-out
               </button>
             )}
 
             <button
+              type="button"
               onClick={onFechar}
               className="px-4 py-2 text-xs font-semibold rounded-lg text-[#414941] hover:bg-[#e1e3e4] transition-colors cursor-pointer"
             >

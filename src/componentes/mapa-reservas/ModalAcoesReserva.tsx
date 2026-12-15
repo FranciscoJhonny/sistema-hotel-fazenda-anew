@@ -20,7 +20,7 @@ import {
   User,
   UserPlus,
   Users,
-  X
+  X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../../contextos/ContextoHotel';
@@ -31,7 +31,7 @@ import {
   calcularIdadeNumerica,
   desformatarMoeda,
   formatarData,
-  formatarMoeda
+  formatarMoeda,
 } from '../../utilitarios/formatadores';
 
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
@@ -43,6 +43,13 @@ const formatarDataParaApi = (dataStr: string): string => {
   if (!dataStr) return '';
   const limpa = String(dataStr).slice(0, 10);
   return `${limpa}T12:00:00Z`;
+};
+
+const formatarDataLocalIso = (data: Date): string => {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
 };
 
 const extrairIdadesDasObservacoes = (obs: string, qtdCriancas: number): number[] => {
@@ -279,23 +286,21 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
 
     if (pct?.valor && Number(pct.valor) > 0) {
       val = Number(pct.valor);
+    } else if (dias === 1 || ehDayUse) {
+      val = 200;
+      nome = nome || 'Day Use (1 dia)';
+    } else if (dias === 2) {
+      val = 550;
+      nome = nome || 'Final de Semana (2 dias)';
+    } else if (dias === 3) {
+      val = 750;
+      nome = nome || 'Final de Semana Estendido (3 dias)';
+    } else if (dias === 4) {
+      val = 950;
+      nome = nome || 'Feriado Prolongado (4 dias)';
     } else {
-      if (dias === 1 || ehDayUse) {
-        val = 200;
-        nome = nome || 'Day Use (1 dia)';
-      } else if (dias === 2) {
-        val = 550;
-        nome = nome || 'Final de Semana (2 dias)';
-      } else if (dias === 3) {
-        val = 750;
-        nome = nome || 'Final de Semana Estendido (3 dias)';
-      } else if (dias === 4) {
-        val = 950;
-        nome = nome || 'Feriado Prolongado (4 dias)';
-      } else {
-        val = 950 + (dias - 4) * 200;
-        nome = nome || `${dias} Dias`;
-      }
+      val = 950 + (dias - 4) * 200;
+      nome = nome || `${dias} Dias`;
     }
 
     return { pacote: pct, valorPorPessoa: val, nomePacote: nome };
@@ -370,7 +375,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
 
       const obsTexto = getVal(reserva, 'observacoes', 'observacoes') || '';
       setNovasObservacoes(obsTexto);
-      const ehTitularCortesia = obsTexto.toUpperCase().includes('(TITULAR)') && obsTexto.toUpperCase().includes('CORTESIA');
+      const ehTitularCortesia =
+        obsTexto.toUpperCase().includes('(TITULAR)') && obsTexto.toUpperCase().includes('CORTESIA');
       setTitularCortesia(ehTitularCortesia);
 
       const idadesExtraidas = extrairIdadesDasObservacoes(obsTexto, cr);
@@ -388,6 +394,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
   }, [aberto, reserva, ehDayUse]);
 
   useEffect(() => {
+    let ativo = true;
     const carregarAcompanhantesDaReserva = async () => {
       if (!aberto || !reserva) {
         setAcompanhantes([]);
@@ -401,8 +408,11 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
       setCarregandoAcomp(true);
       try {
         const resAcomps = await reservaService.listarAcompanhantesPorReserva(resIdAtual);
-        const validos = resAcomps.sucesso && Array.isArray(resAcomps.dados)
-          ? resAcomps.dados.map((a: any) => ({
+        if (!ativo) return;
+
+        const validos =
+          resAcomps.sucesso && Array.isArray(resAcomps.dados)
+            ? resAcomps.dados.map((a: any) => ({
               ...a,
               acompanhanteid: Number(a.acompanhanteid ?? a.acompanhanteId),
               reservaid: Number(a.reservaid ?? a.reservaId),
@@ -411,9 +421,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
               menoridade: Boolean(a.menoridade ?? a.menorIdade ?? false),
               cortesia: Boolean(a.cortesia ?? false),
             }))
-          : [];
+            : [];
 
-        console.log('[ModalAcoesReserva] Acompanhantes carregados da API para reserva #' + resIdAtual, validos);
         setAcompanhantes(validos);
 
         if (validos.length > 0) {
@@ -438,11 +447,14 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
       } catch (e) {
         console.warn('[ModalAcoesReserva] Aviso ao carregar acompanhantes da API:', e);
       } finally {
-        setCarregandoAcomp(false);
+        if (ativo) setCarregandoAcomp(false);
       }
     };
 
     carregarAcompanhantesDaReserva();
+    return () => {
+      ativo = false;
+    };
   }, [aberto, reserva]);
 
   const handleDataEntradaChange = (val: string) => {
@@ -459,7 +471,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
 
     const dEntrada = new Date(val.includes('T') ? val : `${val}T12:00:00`);
     dEntrada.setDate(dEntrada.getDate() + 1);
-    const saidaCalculada = dEntrada.toISOString().split('T')[0];
+    const saidaCalculada = formatarDataLocalIso(dEntrada);
     setNovaDataSaida(saidaCalculada);
 
     if (!novoValorTotalCustomizado) {
@@ -542,25 +554,11 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
       }
       setNovoCriancas(proximoCriancas);
       setNovasIdadesCriancas(proximasIdades);
-      recalcularTotal(
-        novoAdultos,
-        proximoCriancas,
-        novoPacoteId,
-        novaDataEntrada,
-        novaDataSaida,
-        proximasIdades
-      );
+      recalcularTotal(novoAdultos, proximoCriancas, novoPacoteId, novaDataEntrada, novaDataSaida, proximasIdades);
     } else if (novoAdultos > 1) {
       const proximoAdultos = Math.max(1, novoAdultos - 1);
       setNovoAdultos(proximoAdultos);
-      recalcularTotal(
-        proximoAdultos,
-        novoCriancas,
-        novoPacoteId,
-        novaDataEntrada,
-        novaDataSaida,
-        novasIdadesCriancas
-      );
+      recalcularTotal(proximoAdultos, novoCriancas, novoPacoteId, novaDataEntrada, novaDataSaida, novasIdadesCriancas);
     }
   };
 
@@ -592,7 +590,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
       categoria: catNovoAcomp,
     };
 
-    console.log('[ModalAcoesReserva] Novo acompanhante adicionado na tela:', novoItem);
     setNovosAcompanhantes((prev) => [...prev, novoItem]);
 
     if (catNovoAcomp === 'ADULTO') {
@@ -669,7 +666,9 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
   );
 
   const valorComplementarNum = desformatarMoeda(pagamentoComplementarRemarcacao);
-  const valorPagoComComplemento = Number((valorPagoNum + (valorComplementarNum > 0 ? valorComplementarNum : 0)).toFixed(2));
+  const valorPagoComComplemento = Number(
+    (valorPagoNum + (valorComplementarNum > 0 ? valorComplementarNum : 0)).toFixed(2)
+  );
   const saldoRestante = Number((novoValorTotal - valorPagoComComplemento).toFixed(2));
   const diferencaPacote = Number((novoValorTotal - valorTotalAtualNum).toFixed(2));
 
@@ -691,19 +690,10 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
     const proximoEstado = !titularCortesia;
     setTitularCortesia(proximoEstado);
 
-    const proximoAdultos = proximoEstado
-      ? Math.max(0, novoAdultos - 1)
-      : novoAdultos + 1;
+    const proximoAdultos = proximoEstado ? Math.max(0, novoAdultos - 1) : novoAdultos + 1;
 
     setNovoAdultos(proximoAdultos);
-    recalcularTotal(
-      proximoAdultos,
-      novoCriancas,
-      novoPacoteId,
-      novaDataEntrada,
-      novaDataSaida,
-      novasIdadesCriancas
-    );
+    recalcularTotal(proximoAdultos, novoCriancas, novoPacoteId, novaDataEntrada, novaDataSaida, novasIdadesCriancas);
 
     const nomeTitularUpper = String(hospedeNome).trim().toUpperCase();
     const tagTitular = `${nomeTitularUpper} (Titular)`;
@@ -721,6 +711,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
   };
 
   const handleSalvarNovoPagamento = async () => {
+    if (carregando) return;
     setErro(null);
     setDetalhesErroModal(null);
 
@@ -730,7 +721,9 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
     }
 
     if (valorParcelaNum > saldoAtualNum + 0.01) {
-      setErro(`O valor informado (${formatarMoeda(valorParcelaNum)}) ultrapassa o saldo restante de ${formatarMoeda(saldoAtualNum)}.`);
+      setErro(
+        `O valor informado (${formatarMoeda(valorParcelaNum)}) ultrapassa o saldo restante de ${formatarMoeda(saldoAtualNum)}.`
+      );
       return;
     }
 
@@ -744,9 +737,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
 
       const dataHojeBr = new Date().toLocaleDateString('pt-BR');
       const obsAtual = String(getVal(reserva, 'observacoes', 'observacoes') || '').trim();
-      const notaPagamento = `[Pagamento adicional em ${dataHojeBr}: +${formatarMoeda(valorParcelaNum)} via ${formaNovoPagamento}${
-        obsNovoPagamento.trim() ? ` (${obsNovoPagamento.trim()})` : ''
-      } | Total Pago: ${formatarMoeda(novoValorPagoTotal)} | Saldo: ${formatarMoeda(novoSaldoFinal)}]`;
+      const notaPagamento = `[Pagamento adicional em ${dataHojeBr}: +${formatarMoeda(valorParcelaNum)} via ${formaNovoPagamento}${obsNovoPagamento.trim() ? ` (${obsNovoPagamento.trim()})` : ''
+        } | Total Pago: ${formatarMoeda(novoValorPagoTotal)} | Saldo: ${formatarMoeda(novoSaldoFinal)}]`;
       const observacoesAtualizadas = obsAtual ? `${obsAtual}\n${notaPagamento}` : notaPagamento;
 
       const dEntrada = String(getVal(reserva, 'dataentrada', 'dataEntrada') || '').slice(0, 10);
@@ -760,13 +752,15 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         codigo: codigoReserva,
         quartoId: Number(getVal(reserva, 'quartoid', 'quartoId') || (ehDayUse ? 17 : 0)),
         hospedeId: Number(getVal(reserva, 'hospedeid', 'hospedeId')),
-        cadastroId: getVal(reserva, 'cadastroid', 'cadastroId') ? Number(getVal(reserva, 'cadastroid', 'cadastroId')) : null,
+        cadastroId: getVal(reserva, 'cadastroid', 'cadastroId')
+          ? Number(getVal(reserva, 'cadastroid', 'cadastroId'))
+          : null,
         pacoteId: getVal(reserva, 'pacoteid', 'pacoteId') ? Number(getVal(reserva, 'pacoteid', 'pacoteId')) : null,
         dataEntrada: formatarDataParaApi(dEntrada),
         dataSaida: formatarDataParaApi(ehDayUse ? dEntrada : dSaida),
         dataReserva: formatarDataParaApi(dReserva),
         statusReserva: statusAtual || 'RESERVADO',
-        tipoAtendimento: ehDayUse ? 'DAY_USE' : (getVal(reserva, 'tipoatendimento', 'tipoAtendimento') || 'HOSPEDAGEM'),
+        tipoAtendimento: ehDayUse ? 'DAY_USE' : getVal(reserva, 'tipoatendimento', 'tipoAtendimento') || 'HOSPEDAGEM',
         adultos: Number(getVal(reserva, 'adultos', 'adultos') || 1),
         criancas: Number(getVal(reserva, 'criancas', 'criancas') || 0),
         valorDiaria: valorDiariaCalculado,
@@ -803,7 +797,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         formapagamento: formaNovoPagamento as FormaPagamento,
         status: 'PAGO',
         datapagamento: new Date().toISOString(),
-        tipolancamento: 'SINAL_RESERVA',        
+        tipolancamento: 'SINAL_RESERVA',
         ativo: true,
       });
 
@@ -811,7 +805,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         console.warn('[ModalAcoesReserva] Reserva atualizada, mas houve aviso ao lançar pagamento:', resPag.erro);
       }
 
-      await recarregarDados();
+      await recarregarDados(true);
 
       if (onSucesso) {
         onSucesso(
@@ -830,6 +824,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
   };
 
   const handleConfirmarRemarcacao = async () => {
+    if (carregando) return;
     setErro(null);
     setDetalhesErroModal(null);
 
@@ -849,8 +844,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
     }
 
     const quartoDestinoId = ehDayUse
-      ? (Number(getVal(reserva, 'quartoid', 'quartoId')) || 17)
-      : (novoQuartoId || Number(getVal(reserva, 'quartoid', 'quartoId')));
+      ? Number(getVal(reserva, 'quartoid', 'quartoId')) || 17
+      : novoQuartoId || Number(getVal(reserva, 'quartoid', 'quartoId'));
 
     if (!quartoDestinoId) {
       setErro('Selecione uma acomodação disponível para a reserva.');
@@ -858,7 +853,9 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
     }
 
     if (valorComplementarNum > 0 && valorPagoComComplemento > novoValorTotal + 0.01) {
-      setErro(`O pagamento complementar (${formatarMoeda(valorComplementarNum)}) ultrapassa o novo valor total da reserva (${formatarMoeda(novoValorTotal)}).`);
+      setErro(
+        `O pagamento complementar (${formatarMoeda(valorComplementarNum)}) ultrapassa o novo valor total da reserva (${formatarMoeda(novoValorTotal)}).`
+      );
       return;
     }
 
@@ -883,15 +880,22 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         });
 
         if (conflito) {
-          const qConflito: any = (quartos || []).find((q: any) => Number(getVal(q, 'quartoid', 'quartoId')) === quartoDestinoId);
-          const codQuarto = getVal(qConflito, 'codigoidentificador', 'codigoIdentificador') || getVal(qConflito, 'numero', 'numero') || quartoDestinoId;
+          const qConflito: any = (quartos || []).find(
+            (q: any) => Number(getVal(q, 'quartoid', 'quartoId')) === quartoDestinoId
+          );
+          const codQuarto =
+            getVal(qConflito, 'codigoidentificador', 'codigoIdentificador') ||
+            getVal(qConflito, 'numero', 'numero') ||
+            quartoDestinoId;
           const codConflito = getVal(conflito, 'codigo', 'codigo');
           setErro(`O Quarto #${codQuarto} já possui outra reserva (${codConflito}) no período selecionado.`);
           return;
         }
       }
 
-      const quartoEscolhido: any = (quartos || []).find((q: any) => Number(getVal(q, 'quartoid', 'quartoId')) === quartoDestinoId);
+      const quartoEscolhido: any = (quartos || []).find(
+        (q: any) => Number(getVal(q, 'quartoid', 'quartoId')) === quartoDestinoId
+      );
       const novoSaldo = Number((novoValorTotal - valorPagoComComplemento).toFixed(2));
       const novoStatusPagamento: StatusPagamento =
         novoSaldo <= 0 ? 'PAGO' : valorPagoComComplemento > 0 ? 'PARCIAL' : 'PENDENTE';
@@ -905,20 +909,27 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
 
       const codQuartoEscolhido = ehDayUse
         ? 'DAY_USE'
-        : (getVal(quartoEscolhido, 'codigoidentificador', 'codigoIdentificador') || getVal(quartoEscolhido, 'numero', 'numero') || quartoDestinoId);
+        : getVal(quartoEscolhido, 'codigoidentificador', 'codigoIdentificador') ||
+        getVal(quartoEscolhido, 'numero', 'numero') ||
+        quartoDestinoId;
 
       const detalhesAcompTexto = [
-        acompanhantesRemovidos.length > 0 ? `Retirado(s): ${acompanhantesRemovidos.map((a) => a.nomecompleto).join(', ')}` : '',
-        novosAcompanhantes.length > 0 ? `Incluído(s): ${novosAcompanhantes.map((a) => a.nomecompleto).join(', ')}` : '',
-        valorComplementarNum > 0 ? `Sinal adicional: +${formatarMoeda(valorComplementarNum)} (${formaComplementarRemarcacao})` : '',
+        acompanhantesRemovidos.length > 0
+          ? `Retirado(s): ${acompanhantesRemovidos.map((a) => a.nomecompleto).join(', ')}`
+          : '',
+        novosAcompanhantes.length > 0
+          ? `Incluído(s): ${novosAcompanhantes.map((a) => a.nomecompleto).join(', ')}`
+          : '',
+        valorComplementarNum > 0
+          ? `Sinal adicional: +${formatarMoeda(valorComplementarNum)} (${formaComplementarRemarcacao})`
+          : '',
       ]
         .filter(Boolean)
         .join(' | ');
 
       const notaAutomatica = `[Alteração em ${new Date().toLocaleDateString('pt-BR')}: ${novoAdultos} adulto(s)${novoCriancas > 0 ? `, ${novoCriancas} criança(s)` : ''
-        } (${ehDayUse ? 'Day Use' : `Quarto #${codQuartoEscolhido}`}) em ${formatarData(
-          novaDataEntrada
-        )}${!ehDayUse ? ` a ${formatarData(novaDataSaida)}` : ''}.${detalhesAcompTexto ? ` ${detalhesAcompTexto}.` : ''} Novo Total: ${formatarMoeda(
+        } (${ehDayUse ? 'Day Use' : `Quarto #${codQuartoEscolhido}`}) em ${formatarData(novaDataEntrada)}${!ehDayUse ? ` a ${formatarData(novaDataSaida)}` : ''
+        }.${detalhesAcompTexto ? ` ${detalhesAcompTexto}.` : ''} Novo Total: ${formatarMoeda(
           novoValorTotal
         )} | Já Pago: ${formatarMoeda(valorPagoComComplemento)} | ${resumoSaldoTexto}]`;
 
@@ -927,7 +938,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         observacoesFinal = observacoesFinal ? `${observacoesFinal}\n${notaAutomatica}` : notaAutomatica;
       }
 
-      const statusFinal = statusAtual === 'CREDITO' ? 'RESERVADO' : (statusAtual || 'RESERVADO');
+      const statusFinal = statusAtual === 'CREDITO' ? 'RESERVADO' : statusAtual || 'RESERVADO';
       const hospedeId = Number(getVal(reserva, 'hospedeid', 'hospedeId'));
       const cadastroId = getVal(reserva, 'cadastroid', 'cadastroId');
       const saidaFinal = ehDayUse ? novaDataEntrada : novaDataSaida;
@@ -938,21 +949,26 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         reservaId: resId,
         codigo: codigoReserva,
         quartoId: Number(quartoDestinoId),
-        hospedeId: hospedeId,
+        hospedeId,
         cadastroId: cadastroId ? Number(cadastroId) : null,
         pacoteId: novoPacoteId ? Number(novoPacoteId) : null,
         dataEntrada: formatarDataParaApi(novaDataEntrada),
         dataSaida: formatarDataParaApi(saidaFinal),
-        dataReserva: formatarDataParaApi(String(getVal(reserva, 'datareserva', 'dataReserva') || novaDataEntrada).slice(0, 10)),
+        dataReserva: formatarDataParaApi(
+          String(getVal(reserva, 'datareserva', 'dataReserva') || novaDataEntrada).slice(0, 10)
+        ),
         statusReserva: statusFinal,
-        tipoAtendimento: ehDayUse ? 'DAY_USE' : (getVal(reserva, 'tipoatendimento', 'tipoAtendimento') || 'HOSPEDAGEM'),
+        tipoAtendimento: ehDayUse ? 'DAY_USE' : getVal(reserva, 'tipoatendimento', 'tipoAtendimento') || 'HOSPEDAGEM',
         adultos: Number(novoAdultos),
         criancas: Number(novoCriancas),
         valorDiaria: valorDiariaCalculado,
         valorTotal: Number(novoValorTotal),
         valorPago: valorPagoComComplemento,
         saldo: novoSaldo,
-        formaPagamento: valorComplementarNum > 0 ? formaComplementarRemarcacao : (getVal(reserva, 'formapagamento', 'formaPagamento') || 'PIX'),
+        formaPagamento:
+          valorComplementarNum > 0
+            ? formaComplementarRemarcacao
+            : getVal(reserva, 'formapagamento', 'formaPagamento') || 'PIX',
         statusPagamento: novoStatusPagamento,
         observacoes: observacoesFinal.slice(0, 1000),
         observacoesCheckout: (getVal(reserva, 'observacoes_checkout', 'observacoesCheckout') || '').slice(0, 1000),
@@ -985,18 +1001,13 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
           formapagamento: formaComplementarRemarcacao as FormaPagamento,
           status: 'PAGO',
           datapagamento: new Date().toISOString(),
-          tipolancamento: 'SINAL_RESERVA',          
+          tipolancamento: 'SINAL_RESERVA',
           ativo: true,
         });
       }
 
       if (novosAcompanhantes.length > 0 || acompanhantesRemovidos.length > 0) {
-        console.log('[ModalAcoesReserva] Sincronizando acompanhantes na reserva #' + resId, {
-          novos: novosAcompanhantes,
-          removidos: acompanhantesRemovidos,
-        });
-
-        const resSync = await reservaService.sincronizarAcompanhantes(resId, {
+        await reservaService.sincronizarAcompanhantes(resId, {
           novos: novosAcompanhantes.map((a) => ({
             nomeCompleto: a.nomecompleto,
             documento: a.documento || null,
@@ -1014,10 +1025,6 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
             .map((a) => Number(a.acompanhanteid || a.id))
             .filter((id) => id > 0),
         });
-
-        if (!resSync.sucesso) {
-          console.error('[ModalAcoesReserva] Falha ao sincronizar acompanhantes:', resSync.erro);
-        }
       }
 
       if (!ehDayUse) {
@@ -1030,12 +1037,14 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
         }
       }
 
-      await recarregarDados();
+      await recarregarDados(true);
 
       if (onSucesso) {
         onSucesso(
           `Reserva ${codigoReserva} atualizada com sucesso (${novoAdultos} adulto(s)${novoCriancas > 0 ? `, ${novoCriancas} criança(s)` : ''
-          })! Novo Total: ${formatarMoeda(novoValorTotal)} | Já Pago: ${formatarMoeda(valorPagoComComplemento)} | ${resumoSaldoTexto}.`
+          })! Novo Total: ${formatarMoeda(novoValorTotal)} | Já Pago: ${formatarMoeda(
+            valorPagoComComplemento
+          )} | ${resumoSaldoTexto}.`
         );
       }
       onFechar();
@@ -1190,16 +1199,19 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   <span className="font-bold text-slate-800 text-xs">
                     {ehDayUse
                       ? '☀️ Day Use (Sem Quarto)'
-                      : `Quarto #${getVal(reserva, 'quartonumero', 'quartoNumero') || 'S/N'} ${
-                          getVal(reserva, 'quartocategoria', 'quartoCategoria') ? `(${getVal(reserva, 'quartocategoria', 'quartoCategoria')})` : ''
-                        }`}
+                      : `Quarto #${getVal(reserva, 'quartonumero', 'quartoNumero') || 'S/N'} ${getVal(reserva, 'quartocategoria', 'quartoCategoria')
+                        ? `(${getVal(reserva, 'quartocategoria', 'quartoCategoria')})`
+                        : ''
+                      }`}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block">Hóspedes Pagantes:</span>
                   <span className="font-bold text-slate-800 text-xs">
                     {getVal(reserva, 'adultos', 'adultos') || 0} adulto(s)
-                    {getVal(reserva, 'criancas', 'criancas') ? `, ${getVal(reserva, 'criancas', 'criancas')} criança(s)` : ''}
+                    {getVal(reserva, 'criancas', 'criancas')
+                      ? `, ${getVal(reserva, 'criancas', 'criancas')} criança(s)`
+                      : ''}
                   </span>
                 </div>
                 <div>
@@ -1208,8 +1220,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                     {ehDayUse
                       ? formatarData(getVal(reserva, 'dataentrada', 'dataEntrada'))
                       : `${formatarData(getVal(reserva, 'dataentrada', 'dataEntrada'))} até ${formatarData(
-                          getVal(reserva, 'datasaida', 'dataSaida')
-                        )}`}
+                        getVal(reserva, 'datasaida', 'dataSaida')
+                      )}`}
                   </span>
                 </div>
                 <div>
@@ -1222,9 +1234,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                 </div>
                 <div>
                   <span className="text-slate-400 block">Saldo Restante:</span>
-                  <span
-                    className={`font-bold ${saldoAtualNum > 0 ? 'text-red-700' : 'text-emerald-700'}`}
-                  >
+                  <span className={`font-bold ${saldoAtualNum > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
                     {formatarMoeda(saldoAtualNum)}
                   </span>
                 </div>
@@ -1251,7 +1261,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                 </div>
 
                 <p className="text-[11px] text-emerald-950 leading-relaxed">
-                  O valor informado abaixo será <strong>somado</strong> aos <strong>{formatarMoeda(valorPagoNum)}</strong> já pagos pelo hóspede.
+                  O valor informado abaixo será <strong>somado</strong> aos{' '}
+                  <strong>{formatarMoeda(valorPagoNum)}</strong> já pagos pelo hóspede.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1279,9 +1290,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Forma de Pagamento *
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Forma de Pagamento *</label>
                     <select
                       value={formaNovoPagamento}
                       onChange={(e) => setFormaNovoPagamento(e.target.value)}
@@ -1316,11 +1325,16 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   </div>
                   <div className="border-x border-slate-100">
                     <span className="text-[10px] text-emerald-700 block">Novo Total Pago</span>
-                    <span className="font-extrabold text-xs text-emerald-800">{formatarMoeda(novoTotalPagoPreview)}</span>
+                    <span className="font-extrabold text-xs text-emerald-800">
+                      {formatarMoeda(novoTotalPagoPreview)}
+                    </span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 block">Novo Saldo Restante</span>
-                    <span className={`font-extrabold text-xs ${novoSaldoPreview > 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
+                    <span
+                      className={`font-extrabold text-xs ${novoSaldoPreview > 0 ? 'text-amber-800' : 'text-emerald-700'
+                        }`}
+                    >
                       {formatarMoeda(novoSaldoPreview)}
                     </span>
                   </div>
@@ -1361,8 +1375,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                       {statusAtual === 'CREDITO'
                         ? 'Remarcar / Reativar Reserva em Crédito'
                         : ehDayUse
-                        ? 'Alterar Hóspedes ou Data do Day Use'
-                        : 'Alterar Hóspedes, Quarto ou Datas'}
+                          ? 'Alterar Hóspedes ou Data do Day Use'
+                          : 'Alterar Hóspedes, Quarto ou Datas'}
                     </span>
                   </div>
                   <span className="text-[10px] font-bold bg-[#053d1e] text-white px-2 py-0.5 rounded-full">
@@ -1372,7 +1386,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
 
                 <p className="text-[11px] text-emerald-900 leading-relaxed">
                   Retire ou adicione acompanhantes, ou ajuste datas. Os{' '}
-                  <strong>{formatarMoeda(valorPagoNum)}</strong> já pagos ficam mantidos como abatimento direto no saldo do check-out.
+                  <strong>{formatarMoeda(valorPagoNum)}</strong> já pagos ficam mantidos como abatimento direto no
+                  saldo do check-out.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1388,20 +1403,17 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Data de Saída:
-                    </label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Data de Saída:</label>
                     <input
                       type="date"
                       min={novaDataEntrada}
                       disabled={ehDayUse}
                       value={ehDayUse ? novaDataEntrada : novaDataSaida}
                       onChange={(e) => handleDataSaidaChange(e.target.value)}
-                      className={`w-full px-3 py-1.5 text-xs border border-[#c1c9bf] rounded-lg outline-none font-bold ${
-                        ehDayUse
+                      className={`w-full px-3 py-1.5 text-xs border border-[#c1c9bf] rounded-lg outline-none font-bold ${ehDayUse
                           ? 'bg-slate-100 text-slate-500 cursor-not-allowed'
                           : 'bg-white focus:border-[#053d1e] text-[#053d1e]'
-                      }`}
+                        }`}
                     />
                   </div>
                 </div>
@@ -1410,9 +1422,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   {!ehDayUse && (
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block text-[11px] font-bold text-slate-700">
-                          Acomodação / Quarto:
-                        </label>
+                        <label className="block text-[11px] font-bold text-slate-700">Acomodação / Quarto:</label>
                         <span className="text-[10px] font-bold text-emerald-700">
                           ({quartosDisponiveis.length} disponíveis)
                         </span>
@@ -1425,7 +1435,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                         <option value={0}>Selecione uma acomodação livre...</option>
                         {quartosDisponiveis.map((q: any) => {
                           const qId = Number(getVal(q, 'quartoid', 'quartoId'));
-                          const cod = getVal(q, 'codigoidentificador', 'codigoIdentificador') || getVal(q, 'numero', 'numero');
+                          const cod =
+                            getVal(q, 'codigoidentificador', 'codigoIdentificador') || getVal(q, 'numero', 'numero');
                           const cat = getVal(q, 'categoria', 'categoria');
                           return (
                             <option key={qId} value={qId}>
@@ -1488,9 +1499,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="font-extrabold text-xs text-slate-900 w-6 text-center">
-                          {novoAdultos}
-                        </span>
+                        <span className="font-extrabold text-xs text-slate-900 w-6 text-center">{novoAdultos}</span>
                         <button
                           type="button"
                           onClick={() => handleAlterarAdultos(novoAdultos + 1)}
@@ -1515,9 +1524,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="font-extrabold text-xs text-slate-900 w-6 text-center">
-                          {novoCriancas}
-                        </span>
+                        <span className="font-extrabold text-xs text-slate-900 w-6 text-center">{novoCriancas}</span>
                         <button
                           type="button"
                           onClick={() => handleAlterarCriancas(novoCriancas + 1)}
@@ -1556,8 +1563,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                                 ))}
                               </select>
                               <span
-                                className={`text-[10px] font-bold ${eGratis ? 'text-emerald-700' : 'text-amber-700'
-                                  }`}
+                                className={`text-[10px] font-bold ${eGratis ? 'text-emerald-700' : 'text-amber-700'}`}
                               >
                                 {eGratis ? 'Grátis' : 'Meia (50%)'}
                               </span>
@@ -1588,9 +1594,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                     <div className="flex items-center justify-between p-2 rounded-lg bg-[#e6f4ea]/70 border border-emerald-300 text-xs">
                       <div className="flex items-center gap-1.5 truncate">
                         <User className="w-3.5 h-3.5 text-[#053d1e] shrink-0" />
-                        <span className="font-extrabold text-[#053d1e] truncate">
-                          {hospedeNome}
-                        </span>
+                        <span className="font-extrabold text-[#053d1e] truncate">{hospedeNome}</span>
                         <span className="text-[9px] font-extrabold bg-[#053d1e] text-white px-1.5 py-0.5 rounded shrink-0">
                           TITULAR
                         </span>
@@ -1608,12 +1612,15 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                       <button
                         type="button"
                         onClick={handleAlternarTitularCortesia}
-                        title={titularCortesia ? 'Marcar titular como pagante (Inteira)' : 'Marcar titular como Cortesia (isento)'}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer shrink-0 transition-colors ${
+                        title={
                           titularCortesia
+                            ? 'Marcar titular como pagante (Inteira)'
+                            : 'Marcar titular como Cortesia (isento)'
+                        }
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer shrink-0 transition-colors ${titularCortesia
                             ? 'bg-emerald-700 text-white hover:bg-emerald-800'
                             : 'bg-purple-100 text-purple-900 hover:bg-purple-200 border border-purple-300'
-                        }`}
+                          }`}
                       >
                         {titularCortesia ? 'Cobrar Inteira' : 'Dar Cortesia'}
                       </button>
@@ -1626,7 +1633,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                           <button
                             type="button"
                             onClick={() => setExibindoFormNovoAcomp(false)}
-                            className="text-slate-400 hover:text-slate-700"
+                            className="text-slate-400 hover:text-slate-700 cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -1672,7 +1679,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                           <button
                             type="button"
                             onClick={() => setExibindoFormNovoAcomp(false)}
-                            className="px-2.5 py-1 rounded border border-slate-300 text-[11px] font-semibold text-slate-600 hover:bg-white"
+                            className="px-2.5 py-1 rounded border border-slate-300 text-[11px] font-semibold text-slate-600 hover:bg-white cursor-pointer"
                           >
                             Cancelar
                           </button>
@@ -1700,9 +1707,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                             >
                               <div className="flex items-center gap-1.5 truncate">
                                 <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                <span className="font-semibold text-slate-800 truncate">
-                                  {acomp.nomecompleto}
-                                </span>
+                                <span className="font-semibold text-slate-800 truncate">{acomp.nomecompleto}</span>
                                 {acomp.cortesia ? (
                                   <span className="text-[9px] font-bold bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded shrink-0">
                                     Cortesia (R$ 0,00)
@@ -1805,11 +1810,10 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                     </span>
                     {diferencaPacote !== 0 && (
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                          diferencaPacote < 0
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${diferencaPacote < 0
                             ? 'text-blue-800 bg-blue-50 border-blue-200'
                             : 'text-amber-800 bg-amber-50 border-amber-200'
-                        }`}
+                          }`}
                       >
                         {diferencaPacote < 0
                           ? `Redução de ${formatarMoeda(Math.abs(diferencaPacote))}`
@@ -1866,7 +1870,9 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                         </span>
                         <button
                           type="button"
-                          onClick={() => setPagamentoComplementarRemarcacao(aplicarMascaraMoeda(diferencaPacote * 0.5))}
+                          onClick={() =>
+                            setPagamentoComplementarRemarcacao(aplicarMascaraMoeda(diferencaPacote * 0.5))
+                          }
                           className="text-[10px] font-bold text-[#053d1e] hover:underline cursor-pointer shrink-0 ml-2"
                         >
                           Usar 50% (+{formatarMoeda(diferencaPacote * 0.5)})
@@ -1898,9 +1904,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Observações da Reserva:
-                  </label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Observações da Reserva:</label>
                   <textarea
                     rows={2}
                     value={novasObservacoes}
@@ -1943,7 +1947,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                   {ehDayUse
                     ? 'Ao suspender o Day Use, a vaga do dia será liberada.'
                     : 'Ao suspender a reserva, o quarto físico será imediatamente liberado.'}{' '}
-                  O valor de <strong>{formatarMoeda(valorPagoNum)}</strong> permanecerá salvo como crédito ativo para o hóspede.
+                  O valor de <strong>{formatarMoeda(valorPagoNum)}</strong> permanecerá salvo como crédito ativo para
+                  o hóspede.
                 </p>
                 <div>
                   <label className="block text-[11px] font-bold text-amber-950 mb-1">
@@ -2011,8 +2016,8 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
                       {statusAtual === 'CREDITO'
                         ? '📅 Remarcar / Reativar'
                         : ehDayUse
-                        ? '👥 Alterar Hóspedes / Data'
-                        : '👥 Alterar Hóspedes / Datas'}
+                          ? '👥 Alterar Hóspedes / Data'
+                          : '👥 Alterar Hóspedes / Datas'}
                     </span>
                   </button>
 
@@ -2107,9 +2112,7 @@ export const ModalAcoesReserva: React.FC<ModalAcoesReservaProps> = ({
               </button>
             </div>
 
-            <p className="text-xs text-slate-600">
-              O backend rejeitou a requisição. Os campos com erro foram:
-            </p>
+            <p className="text-xs text-slate-600">O backend rejeitou a requisição. Os campos com erro foram:</p>
 
             <div className="max-h-60 overflow-y-auto bg-slate-900 text-emerald-400 p-3 rounded-xl font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
               {detalhesErroModal}

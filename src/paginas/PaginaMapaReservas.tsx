@@ -35,6 +35,13 @@ const addDias = (data: Date, dias: number) => {
   return nova;
 };
 
+const formatarDataLocalIso = (data: Date): string => {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+};
+
 const isDataPassada = (_data: string) => {
   return false;
 };
@@ -116,7 +123,6 @@ export const PaginaMapaReservas: React.FC = () => {
   } | null>(null);
   const [modoDayUse, setModoDayUse] = useState(false);
 
-  // Modais de Ações de Reserva e Troca de Quarto
   const [modalAcoesAberto, setModalAcoesAberto] = useState(false);
   const [reservaSelecionadaAcoes, setReservaSelecionadaAcoes] = useState<Reserva | null>(null);
 
@@ -126,7 +132,7 @@ export const PaginaMapaReservas: React.FC = () => {
   const handleRecarregar = async () => {
     setCarregandoAtualizacao(true);
     try {
-      await recarregarDados();
+      await recarregarDados(true);
     } finally {
       setCarregandoAtualizacao(false);
     }
@@ -134,7 +140,7 @@ export const PaginaMapaReservas: React.FC = () => {
 
   const handleAbrirDayUse = (dataCustom?: string) => {
     setQuartoSelecionado(null);
-    const dataInicial = dataCustom || hospedeFnrhAviso?.dataentrada || new Date().toISOString().slice(0, 10);
+    const dataInicial = dataCustom || hospedeFnrhAviso?.dataentrada || formatarDataLocalIso(new Date());
     setDataSelecionada(dataInicial);
     setModoDayUse(true);
     setModalAberto(true);
@@ -149,10 +155,9 @@ export const PaginaMapaReservas: React.FC = () => {
           if (parsed.nomecompleto) {
             const pct = pacotes.find((p: any) => String(p.pacoteid) === String(parsed.pacoteid));
             const ehDayUse = Boolean(
-              pct && (
-                String(pct.tipopacote || '').toUpperCase() === 'DAY_USE' ||
-                (pct.nome || '').toLowerCase().includes('day use')
-              )
+              pct &&
+              (String(pct.tipopacote || '').toUpperCase() === 'DAY_USE' ||
+                (pct.nome || '').toLowerCase().includes('day use'))
             );
             setHospedeFnrhAviso({
               nome: parsed.nomecompleto,
@@ -161,7 +166,7 @@ export const PaginaMapaReservas: React.FC = () => {
               ehDayUse,
             });
           }
-        } catch (e) {
+        } catch {
           // ignore
         }
       }
@@ -178,27 +183,27 @@ export const PaginaMapaReservas: React.FC = () => {
     const map = new Map<number, Hospede>();
     hospedes.forEach((h: any) => {
       const id = Number(h.hospedeid ?? h.hospedeId);
-      if (!isNaN(id)) {
-        map.set(id, h);
-      }
+      if (!isNaN(id)) map.set(id, h);
     });
     return map;
   }, [hospedes]);
 
+  const quartoMap = useMemo(() => {
+    const map = new Map<number, Quarto>();
+    quartos.forEach((q: any) => {
+      const id = Number(q.quartoid ?? q.quartoId);
+      if (!isNaN(id)) map.set(id, q);
+    });
+    return map;
+  }, [quartos]);
+
   const quartosPorBloco = useMemo(() => {
-    const blocosMap: Record<string, Quarto[]> = {
-      B: [],
-      C: [],
-      D: [],
-    };
+    const blocosMap: Record<string, Quarto[]> = { B: [], C: [], D: [] };
 
     quartosFisicos.forEach((quarto) => {
       if (quarto.ativo === false) return;
-
       const bloco = (quarto.bloco || 'B').toUpperCase();
-      if (blocosMap[bloco]) {
-        blocosMap[bloco].push(quarto);
-      }
+      if (blocosMap[bloco]) blocosMap[bloco].push(quarto);
     });
 
     Object.keys(blocosMap).forEach((bloco) => {
@@ -212,7 +217,7 @@ export const PaginaMapaReservas: React.FC = () => {
     return blocosMap;
   }, [quartosFisicos]);
 
-  const dataAtual = new Date().toISOString().slice(0, 10);
+  const dataAtual = formatarDataLocalIso(new Date());
 
   const checkinsHoje = useMemo(() => {
     return reservas
@@ -220,15 +225,14 @@ export const PaginaMapaReservas: React.FC = () => {
         const dEntrada = extrairDataIso(getReservaVal(reserva, 'dataentrada', 'dataEntrada'));
         const status = getReservaVal(reserva, 'statusreserva', 'statusReserva');
         const statusValido = status === 'PRE_RESERVA' || status === 'RESERVADO';
-        const dataValida = Boolean(dEntrada && dEntrada <= dataAtual);
-        return statusValido && dataValida;
+        return statusValido && Boolean(dEntrada && dEntrada <= dataAtual);
       })
       .map((reserva: any) => {
         const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
         const hospede = hospedeMap.get(hospedeId);
         return {
           ...reserva,
-          hospedenome: hospede?.nomecompleto || `Hóspede ${hospedeId}`,
+          hospedenome: hospede?.nomecompleto || reserva.hospedenome || `Hóspede ${hospedeId}`,
         };
       });
   }, [reservas, dataAtual, hospedeMap]);
@@ -245,7 +249,7 @@ export const PaginaMapaReservas: React.FC = () => {
         const hospede = hospedeMap.get(hospedeId);
         return {
           ...reserva,
-          hospedenome: hospede?.nomecompleto || `Hóspede ${hospedeId}`,
+          hospedenome: hospede?.nomecompleto || reserva.hospedenome || `Hóspede ${hospedeId}`,
         };
       });
   }, [reservas, dataAtual, hospedeMap]);
@@ -256,6 +260,9 @@ export const PaginaMapaReservas: React.FC = () => {
 
   // Reservas de Day Use no período visível
   const reservasDayUseVisiveis = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    const fimPeriodo = addDias(periodoInicio, numeroDias);
+
     return reservas
       .filter((reserva: any) => {
         const tipoAtendimento = String(getReservaVal(reserva, 'tipoatendimento', 'tipoAtendimento') || '').toUpperCase();
@@ -267,12 +274,10 @@ export const PaginaMapaReservas: React.FC = () => {
         const statusReserva = getReservaVal(reserva, 'statusreserva', 'statusReserva');
         if (statusReserva === 'CANCELADA' || statusReserva === 'CREDITO') return false;
 
-        const dentroPeriodo = datasSobrepostas(reserva, periodoInicio, addDias(periodoInicio, numeroDias));
-        if (!dentroPeriodo) return false;
+        if (!datasSobrepostas(reserva, periodoInicio, fimPeriodo)) return false;
 
-        const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
-        if (busca.trim()) {
-          const termo = busca.toLowerCase();
+        if (termo) {
+          const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
           const hospede = hospedeMap.get(hospedeId);
           const nomeHospede = hospede?.nomecompleto || reserva.hospedenome || '';
           return (
@@ -314,11 +319,22 @@ export const PaginaMapaReservas: React.FC = () => {
     return reservasDayUseVisiveis.reduce((acc, r: any) => acc + Number(r.totalPessoas || 0), 0);
   }, [reservasDayUseVisiveis]);
 
-  // Reservas de quartos físicos
-  const reservasVisiveis = useMemo(() => {
-    if (filtroStatus === 'DAY_USE') return [];
+  // Reservas de quartos físicos + indexação O(1) por quarto e célula ocupada
+  const { reservasVisiveis, reservasPorQuartoMap, celulasOcupadasSet } = useMemo(() => {
+    if (filtroStatus === 'DAY_USE') {
+      return {
+        reservasVisiveis: [],
+        reservasPorQuartoMap: new Map<number, any[]>(),
+        celulasOcupadasSet: new Set<string>(),
+      };
+    }
 
-    return reservas
+    const termo = busca.trim().toLowerCase();
+    const fimPeriodo = addDias(periodoInicio, numeroDias);
+    const porQuarto = new Map<number, any[]>();
+    const ocupadas = new Set<string>();
+
+    const filtradas = reservas
       .filter((reserva: any) => {
         const tipoAtendimento = String(getReservaVal(reserva, 'tipoatendimento', 'tipoAtendimento') || '').toUpperCase();
         const quartoCod = String(getReservaVal(reserva, 'quartocodigo', 'quartoCodigo') || '').toUpperCase();
@@ -335,20 +351,20 @@ export const PaginaMapaReservas: React.FC = () => {
           return false;
         }
 
-        const dentroPeriodo = datasSobrepostas(reserva, periodoInicio, addDias(periodoInicio, numeroDias));
-        if (!dentroPeriodo) return false;
-
+        if (!datasSobrepostas(reserva, periodoInicio, fimPeriodo)) return false;
         if (filtroStatus !== 'TODOS' && statusReserva !== filtroStatus) return false;
 
-        const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
-        const quartoId = Number(getReservaVal(reserva, 'quartoid', 'quartoId'));
-
-        if (busca.trim()) {
-          const termo = busca.toLowerCase();
+        if (termo) {
+          const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
+          const quartoId = Number(getReservaVal(reserva, 'quartoid', 'quartoId'));
           const hospede = hospedeMap.get(hospedeId);
-          const quarto = quartos.find((q: any) => Number(q.quartoid ?? q.quartoId) === quartoId);
-          const nomeHospede = hospede?.nomecompleto || '';
-          const numeroQuarto = (quarto as any)?.codigoidentificador || (quarto as any)?.codigoIdentificador || quarto?.numero || '';
+          const quarto = quartoMap.get(quartoId);
+          const nomeHospede = hospede?.nomecompleto || reserva.hospedenome || '';
+          const numeroQuarto =
+            (quarto as any)?.codigoidentificador ||
+            (quarto as any)?.codigoIdentificador ||
+            quarto?.numero ||
+            '';
 
           return (
             nomeHospede.toLowerCase().includes(termo) ||
@@ -369,7 +385,7 @@ export const PaginaMapaReservas: React.FC = () => {
         const dEntrada = extrairDataIso(getReservaVal(reserva, 'dataentrada', 'dataEntrada'));
         const dSaida = extrairDataIso(getReservaVal(reserva, 'datasaida', 'dataSaida'));
 
-        return {
+        const item = {
           ...reserva,
           reservaid: reservaId,
           quartoid: quartoId,
@@ -378,27 +394,51 @@ export const PaginaMapaReservas: React.FC = () => {
           datasaida: dSaida,
           statusreserva: statusReserva,
           tipoatendimento: tipoAtendimento,
-          hospedenome: hospede?.nomecompleto || `Hóspede ${hospedeId}`,
+          hospedenome: hospede?.nomecompleto || reserva.hospedenome || `Hóspede ${hospedeId}`,
         };
+
+        const lista = porQuarto.get(quartoId);
+        if (lista) lista.push(item);
+        else porQuarto.set(quartoId, [item]);
+
+        // Marca células ocupadas neste quarto para lookup O(1)
+        datasVisiveis.forEach((d) => {
+          const iso = formatarDataLocalIso(d);
+          if (iso >= dEntrada && iso <= dSaida) {
+            ocupadas.add(`${quartoId}_${iso}`);
+          }
+        });
+
+        return item;
       });
-  }, [reservas, periodoInicio, numeroDias, filtroStatus, busca, hospedeMap, quartos]);
+
+    return {
+      reservasVisiveis: filtradas,
+      reservasPorQuartoMap: porQuarto,
+      celulasOcupadasSet: ocupadas,
+    };
+  }, [reservas, periodoInicio, numeroDias, filtroStatus, busca, hospedeMap, quartoMap, datasVisiveis]);
 
   // Reservas em Crédito
   const reservasCredito = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+
     return reservas
       .filter((reserva: any) => {
         const status = getReservaVal(reserva, 'statusreserva', 'statusReserva');
         if (status !== 'CREDITO') return false;
 
-        const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
-        const quartoId = Number(getReservaVal(reserva, 'quartoid', 'quartoId'));
-
-        if (busca.trim()) {
-          const termo = busca.toLowerCase();
+        if (termo) {
+          const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
+          const quartoId = Number(getReservaVal(reserva, 'quartoid', 'quartoId'));
           const hospede = hospedeMap.get(hospedeId);
-          const quarto = quartos.find((q: any) => Number(q.quartoid ?? q.quartoId) === quartoId);
-          const nomeHospede = hospede?.nomecompleto || '';
-          const numeroQuarto = (quarto as any)?.codigoidentificador || (quarto as any)?.codigoIdentificador || quarto?.numero || '';
+          const quarto = quartoMap.get(quartoId);
+          const nomeHospede = hospede?.nomecompleto || reserva.hospedenome || '';
+          const numeroQuarto =
+            (quarto as any)?.codigoidentificador ||
+            (quarto as any)?.codigoIdentificador ||
+            quarto?.numero ||
+            '';
 
           return (
             nomeHospede.toLowerCase().includes(termo) ||
@@ -414,20 +454,25 @@ export const PaginaMapaReservas: React.FC = () => {
         const hospedeId = Number(getReservaVal(reserva, 'hospedeid', 'hospedeId'));
         const hospede = hospedeMap.get(hospedeId);
         const quartoId = Number(getReservaVal(reserva, 'quartoid', 'quartoId'));
-        const quarto = quartos.find((q: any) => Number(q.quartoid ?? q.quartoId) === quartoId);
+        const quarto = quartoMap.get(quartoId);
         const valorPago = getReservaVal(reserva, 'valorpago', 'valorPago');
 
         return {
           ...reserva,
           reservaid: Number(getReservaVal(reserva, 'reservaid', 'reservaId')),
           valorpago: valorPago,
-          hospedenome: hospede?.nomecompleto || `Hóspede #${hospedeId}`,
+          hospedenome: hospede?.nomecompleto || reserva.hospedenome || `Hóspede #${hospedeId}`,
           hospedetelefone: hospede?.telefone || hospede?.whatsapp || reserva.hospedetelefone || '',
-          quartonumero: (quarto as any)?.codigoidentificador || (quarto as any)?.codigoIdentificador || quarto?.numero || reserva.quartonumero || '',
+          quartonumero:
+            (quarto as any)?.codigoidentificador ||
+            (quarto as any)?.codigoIdentificador ||
+            quarto?.numero ||
+            reserva.quartonumero ||
+            '',
           quartocategoria: quarto?.categoria || '',
         };
       });
-  }, [reservas, busca, hospedeMap, quartos]);
+  }, [reservas, busca, hospedeMap, quartoMap]);
 
   const totalValorCredito = useMemo(() => {
     return reservasCredito.reduce((acc, r: any) => acc + Number(r.valorpago || 0), 0);
@@ -464,18 +509,16 @@ export const PaginaMapaReservas: React.FC = () => {
     return `${mesInicio} / ${mesFim} ${ano}`;
   }, [periodoInicio, numeroDias]);
 
-  // Renderiza linhas de Day Use no calendário (apenas quando filtroStatus === 'DAY_USE')
   const renderizarLinhasDayUse = () => {
-    const linhasParaRenderizar =
-      reservasDayUseVisiveis.length > 0 ? reservasDayUseVisiveis : [null];
+    const linhasParaRenderizar = reservasDayUseVisiveis.length > 0 ? reservasDayUseVisiveis : [null];
+    const periodoInicioNormalizado = new Date(
+      periodoInicio.getFullYear(),
+      periodoInicio.getMonth(),
+      periodoInicio.getDate()
+    );
+    const fimPeriodo = addDias(periodoInicioNormalizado, numeroDias);
 
     return linhasParaRenderizar.map((reservaDu: any, idx: number) => {
-      const periodoInicioNormalizado = new Date(
-        periodoInicio.getFullYear(),
-        periodoInicio.getMonth(),
-        periodoInicio.getDate()
-      );
-
       let startOffset = 0;
       let duration = 1;
 
@@ -483,7 +526,6 @@ export const PaginaMapaReservas: React.FC = () => {
         const inicio = new Date(`${reservaDu.dataentrada}T00:00:00`);
         const fim = addDias(new Date(`${reservaDu.datasaida}T00:00:00`), 1);
         const inicioVisivel = inicio < periodoInicioNormalizado ? periodoInicioNormalizado : inicio;
-        const fimPeriodo = addDias(periodoInicioNormalizado, numeroDias);
         const fimVisivel = fim > fimPeriodo ? fimPeriodo : fim;
         startOffset = Math.max(
           0,
@@ -514,7 +556,7 @@ export const PaginaMapaReservas: React.FC = () => {
             </div>
 
             {datasVisiveis.map((data) => {
-              const dataIso = data.toISOString().slice(0, 10);
+              const dataIso = formatarDataLocalIso(data);
               return (
                 <button
                   key={`du-cell-${idx}-${dataIso}`}
@@ -536,9 +578,8 @@ export const PaginaMapaReservas: React.FC = () => {
                   setModalAcoesAberto(true);
                 }}
                 title="Clique para gerenciar pagamento, hóspedes, datas, check-in, crédito ou cancelamento do Day Use"
-                className={`pointer-events-auto absolute top-1.5 flex h-8 items-center justify-between overflow-hidden rounded-md border border-amber-300 px-2 text-[10px] font-semibold shadow-sm cursor-pointer hover:brightness-105 transition-all ${
-                  coresStatusReserva[reservaDu.statusreserva] || 'bg-amber-600 text-white'
-                }`}
+                className={`pointer-events-auto absolute top-1.5 flex h-8 items-center justify-between overflow-hidden rounded-md border border-amber-300 px-2 text-[10px] font-semibold shadow-sm cursor-pointer hover:brightness-105 transition-all ${coresStatusReserva[reservaDu.statusreserva] || 'bg-amber-600 text-white'
+                  }`}
                 style={{
                   left: `${startOffset * 80}px`,
                   width: `${Math.max(duration * 80 - 4, 76)}px`,
@@ -561,10 +602,15 @@ export const PaginaMapaReservas: React.FC = () => {
 
   const renderizarLinhaQuarto = (quarto: Quarto) => {
     const idAtualQuarto = Number(quarto.quartoid ?? (quarto as any).quartoId);
-    const reservasDoQuarto = reservasVisiveis.filter(
-      (reserva: any) => Number(reserva.quartoid) === idAtualQuarto
-    );
+    const reservasDoQuarto = reservasPorQuartoMap.get(idAtualQuarto) || [];
     const quartoBloqueado = quarto.status === 'MANUTENCAO';
+
+    const periodoInicioNormalizado = new Date(
+      periodoInicio.getFullYear(),
+      periodoInicio.getMonth(),
+      periodoInicio.getDate()
+    );
+    const fimPeriodo = addDias(periodoInicioNormalizado, numeroDias);
 
     return (
       <div
@@ -575,8 +621,8 @@ export const PaginaMapaReservas: React.FC = () => {
         <div className="grid h-full" style={{ gridTemplateColumns: `180px repeat(${datasVisiveis.length}, 80px)` }}>
           <div
             className={`sticky left-0 z-10 flex items-center justify-between gap-2 border-r px-3 ${quartoBloqueado
-              ? 'border-[#d1d5db] bg-[#f3f4f6] text-[#1f2937] shadow-[2px_0_4px_rgba(0,0,0,0.05)]'
-              : 'border-[#e5e7eb] bg-white'
+                ? 'border-[#d1d5db] bg-[#f3f4f6] text-[#1f2937] shadow-[2px_0_4px_rgba(0,0,0,0.05)]'
+                : 'border-[#e5e7eb] bg-white'
               }`}
           >
             <div className="flex items-center gap-2">
@@ -591,8 +637,8 @@ export const PaginaMapaReservas: React.FC = () => {
             </div>
             <span
               className={`text-[10px] font-semibold ${quartoBloqueado
-                ? 'rounded bg-[#e5e7eb] px-1.5 py-0.5 font-bold uppercase tracking-wider text-[#374151] border border-[#d1d5db]'
-                : 'text-[#717971]'
+                  ? 'rounded bg-[#e5e7eb] px-1.5 py-0.5 font-bold uppercase tracking-wider text-[#374151] border border-[#d1d5db]'
+                  : 'text-[#717971]'
                 }`}
             >
               {quartoBloqueado
@@ -603,19 +649,16 @@ export const PaginaMapaReservas: React.FC = () => {
           </div>
 
           {datasVisiveis.map((data) => {
-            const dataIso = data.toISOString().slice(0, 10);
-            const reservaAtiva = reservasDoQuarto.find(
-              (reserva: any) => dataIso >= reserva.dataentrada && dataIso <= reserva.datasaida
-            );
+            const dataIso = formatarDataLocalIso(data);
+            const celulaOcupada = celulasOcupadasSet.has(`${idAtualQuarto}_${dataIso}`);
 
             return (
               <button
                 key={`${idAtualQuarto}-${dataIso}`}
                 type="button"
-                disabled={quartoBloqueado || Boolean(reservaAtiva) || isDataPassada(dataIso)}
+                disabled={quartoBloqueado || celulaOcupada || isDataPassada(dataIso)}
                 onClick={() => {
-                  if (quartoBloqueado || reservaAtiva) return;
-                  if (isDataPassada(dataIso)) return;
+                  if (quartoBloqueado || celulaOcupada || isDataPassada(dataIso)) return;
 
                   if (hospedeFnrhAviso?.ehDayUse) {
                     setMensagemAviso(
@@ -636,10 +679,10 @@ export const PaginaMapaReservas: React.FC = () => {
                     : undefined
                 }
                 className={`transition-colors ${quartoBloqueado
-                  ? 'border-r border-[#d1d5db] bg-[#e5e7eb]/80 text-[#6b7280] cursor-not-allowed'
-                  : isDataPassada(dataIso)
-                    ? 'border-r border-[#e5e7eb] bg-[#f8f9fa] opacity-30 cursor-not-allowed hover:bg-[#f8f9fa]'
-                    : 'border-r border-[#e5e7eb] bg-[#f8f9fa] hover:bg-[#e6f4ea]'
+                    ? 'border-r border-[#d1d5db] bg-[#e5e7eb]/80 text-[#6b7280] cursor-not-allowed'
+                    : isDataPassada(dataIso)
+                      ? 'border-r border-[#e5e7eb] bg-[#f8f9fa] opacity-30 cursor-not-allowed hover:bg-[#f8f9fa]'
+                      : 'border-r border-[#e5e7eb] bg-[#f8f9fa] hover:bg-[#e6f4ea]'
                   }`}
               />
             );
@@ -649,15 +692,9 @@ export const PaginaMapaReservas: React.FC = () => {
         {/* Blocos de Reservas Ativas no Grid */}
         <div className="pointer-events-none absolute inset-y-0 left-[180px] right-0 z-20">
           {reservasDoQuarto.map((reserva: any) => {
-            const periodoInicioNormalizado = new Date(
-              periodoInicio.getFullYear(),
-              periodoInicio.getMonth(),
-              periodoInicio.getDate()
-            );
             const inicio = new Date(`${reserva.dataentrada}T00:00:00`);
             const fim = addDias(new Date(`${reserva.datasaida}T00:00:00`), 1);
             const inicioVisivel = inicio < periodoInicioNormalizado ? periodoInicioNormalizado : inicio;
-            const fimPeriodo = addDias(periodoInicioNormalizado, numeroDias);
             const fimVisivel = fim > fimPeriodo ? fimPeriodo : fim;
             const startOffset = Math.max(
               0,
@@ -744,16 +781,19 @@ export const PaginaMapaReservas: React.FC = () => {
             <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
             <div>
               <p className="font-bold text-sm text-[#053d1e]">
-                Pré-cadastro de {hospedeFnrhAviso.nome} pronto para {hospedeFnrhAviso.ehDayUse ? 'conclusão de Day Use' : 'alocação de quarto'}!
+                Pré-cadastro de {hospedeFnrhAviso.nome} pronto para{' '}
+                {hospedeFnrhAviso.ehDayUse ? 'conclusão de Day Use' : 'alocação de quarto'}!
               </p>
               <p className="text-[#205235] font-normal mt-0.5">
                 {hospedeFnrhAviso.ehDayUse ? (
                   <>
-                    Este pré-cadastro é de <strong>Day Use</strong>. Clique no botão <strong>"+ Criar Day Use"</strong> para concluir a reserva (Day Use não ocupa quartos físicos).
+                    Este pré-cadastro é de <strong>Day Use</strong>. Clique no botão <strong>"+ Criar Day Use"</strong>{' '}
+                    para concluir a reserva (Day Use não ocupa quartos físicos).
                   </>
                 ) : (
                   <>
-                    Clique sobre o quarto e data desejados no mapa abaixo para concluir a reserva. Os dados do hóspede serão selecionados automaticamente.
+                    Clique sobre o quarto e data desejados no mapa abaixo para concluir a reserva. Os dados do hóspede
+                    serão selecionados automaticamente.
                   </>
                 )}
               </p>
@@ -859,28 +899,23 @@ export const PaginaMapaReservas: React.FC = () => {
                 type="button"
                 onClick={() =>
                   setFiltroStatus((prev) =>
-                    status === 'DAY_USE'
-                      ? prev === 'DAY_USE'
-                        ? 'TODOS'
-                        : 'DAY_USE'
-                      : status
+                    status === 'DAY_USE' ? (prev === 'DAY_USE' ? 'TODOS' : 'DAY_USE') : status
                   )
                 }
-                className={`rounded-full px-3 py-1 text-xs font-bold transition-all cursor-pointer ${
-                  filtroStatus === status
+                className={`rounded-full px-3 py-1 text-xs font-bold transition-all cursor-pointer ${filtroStatus === status
                     ? 'bg-[#053d1e] text-white shadow-xs'
                     : status === 'DAY_USE'
-                    ? 'bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100'
-                    : 'bg-[#f8f9fa] text-[#414941] border border-[#c1c9bf] hover:bg-[#e6f4ea]'
-                }`}
+                      ? 'bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100'
+                      : 'bg-[#f8f9fa] text-[#414941] border border-[#c1c9bf] hover:bg-[#e6f4ea]'
+                  }`}
               >
                 {status === 'TODOS'
                   ? 'Todos'
                   : status === 'DAY_USE'
-                  ? `☀️ Day Use (${reservasDayUseVisiveis.length})`
-                  : status === 'CREDITO'
-                  ? `Crédito (${reservasCredito.length})`
-                  : nomesStatusReserva[status] || status}
+                    ? `☀️ Day Use (${reservasDayUseVisiveis.length})`
+                    : status === 'CREDITO'
+                      ? `Crédito (${reservasCredito.length})`
+                      : nomesStatusReserva[status] || status}
               </button>
             ))}
           </div>
@@ -1008,7 +1043,7 @@ export const PaginaMapaReservas: React.FC = () => {
               </div>
 
               {datasVisiveis.map((data) => {
-                const iso = data.toISOString().slice(0, 10);
+                const iso = formatarDataLocalIso(data);
                 const ehHoje = iso === dataAtual;
 
                 return (
@@ -1025,18 +1060,18 @@ export const PaginaMapaReservas: React.FC = () => {
               })}
             </div>
 
-            {/* Faixa Exclusiva de DAY USE: aparece somente quando clicar no botão Day Use */}
+            {/* Faixa Exclusiva de DAY USE */}
             {filtroStatus === 'DAY_USE' ? (
               <>
                 <div className="sticky left-0 z-10 border-y border-amber-300 bg-amber-100/80 px-4 py-1.5 font-['Manrope'] text-xs font-bold text-amber-950 tracking-wide flex items-center justify-between">
                   <span>
-                    ☀️ DAY USE (Sem Hospedagem) — {reservasDayUseVisiveis.length} Reserva(s) • {totalHospedesDayUsePeriodo} Pessoa(s)
+                    ☀️ DAY USE (Sem Hospedagem) — {reservasDayUseVisiveis.length} Reserva(s) •{' '}
+                    {totalHospedesDayUsePeriodo} Pessoa(s)
                   </span>
                 </div>
                 {renderizarLinhasDayUse()}
               </>
             ) : (
-              /* Linhas por Bloco: visíveis por padrão */
               (['B', 'C', 'D'] as const).map((blocoKey) => {
                 const listaQuartosBloco = quartosPorBloco[blocoKey] || [];
                 if (listaQuartosBloco.length === 0) return null;
@@ -1057,7 +1092,6 @@ export const PaginaMapaReservas: React.FC = () => {
 
       {/* Cards com Métricas do Hotel */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        {/* Card 1: Ocupação Geral + Hóspedes Day Use (Toggle) */}
         <div
           onClick={() => setFiltroStatus((prev) => (prev === 'DAY_USE' ? 'TODOS' : 'DAY_USE'))}
           title={
@@ -1065,11 +1099,10 @@ export const PaginaMapaReservas: React.FC = () => {
               ? 'Clique para voltar a exibir os quartos'
               : 'Clique para exibir as reservas de Day Use'
           }
-          className={`group rounded-2xl border p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between ${
-            filtroStatus === 'DAY_USE'
+          className={`group rounded-2xl border p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between ${filtroStatus === 'DAY_USE'
               ? 'border-amber-500 bg-amber-50/60'
               : 'border-[#c1c9bf] bg-white hover:border-amber-400'
-          }`}
+            }`}
         >
           <div>
             <div className="flex items-center justify-between">
@@ -1100,7 +1133,6 @@ export const PaginaMapaReservas: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 2: Check-ins de Hoje */}
         <div
           onClick={() => (navegarPara as any)('checkin')}
           className="group rounded-2xl border border-blue-200 bg-blue-50/40 p-4 shadow-sm hover:shadow-md hover:border-blue-400 hover:bg-blue-50/80 transition-all cursor-pointer flex flex-col justify-between"
@@ -1114,12 +1146,9 @@ export const PaginaMapaReservas: React.FC = () => {
             <span className="font-['Manrope'] text-2xl font-black text-blue-950">{checkinsHoje.length}</span>
             <span className="text-xs font-semibold text-blue-800">previstos</span>
           </div>
-          <span className="text-[10px] font-medium text-blue-700/80 mt-2 block">
-            Acessar tela de check-ins →
-          </span>
+          <span className="text-[10px] font-medium text-blue-700/80 mt-2 block">Acessar tela de check-ins →</span>
         </div>
 
-        {/* Card 3: Check-outs de Hoje */}
         <div
           onClick={() => (navegarPara as any)('checkout')}
           className="group rounded-2xl border border-rose-200 bg-rose-50/40 p-4 shadow-sm hover:shadow-md hover:border-rose-400 hover:bg-rose-50/80 transition-all cursor-pointer flex flex-col justify-between"
@@ -1133,12 +1162,9 @@ export const PaginaMapaReservas: React.FC = () => {
             <span className="font-['Manrope'] text-2xl font-black text-rose-950">{checkoutsHoje.length}</span>
             <span className="text-xs font-semibold text-rose-800">previstos</span>
           </div>
-          <span className="text-[10px] font-medium text-rose-700/80 mt-2 block">
-            Acessar tela de check-outs →
-          </span>
+          <span className="text-[10px] font-medium text-rose-700/80 mt-2 block">Acessar tela de check-outs →</span>
         </div>
 
-        {/* Card 4: Governança & Prontos */}
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-emerald-900">Governança & Prontos</span>
@@ -1148,12 +1174,9 @@ export const PaginaMapaReservas: React.FC = () => {
             <span className="font-['Manrope'] text-2xl font-black text-[#053d1e]">{quartosProntos.length}</span>
             <span className="text-xs font-semibold text-emerald-800">de {quartosFisicos.length} quartos</span>
           </div>
-          <span className="text-[10px] font-medium text-emerald-700/80 mt-2 block">
-            Quartos liberados para uso
-          </span>
+          <span className="text-[10px] font-medium text-emerald-700/80 mt-2 block">Quartos liberados para uso</span>
         </div>
 
-        {/* Card 5: Reservas Suspensas em Crédito */}
         <div
           onClick={() => setFiltroStatus((prev) => (prev === 'CREDITO' ? 'TODOS' : 'CREDITO'))}
           className="group rounded-2xl border border-amber-300 bg-amber-50/60 p-4 shadow-sm hover:shadow-md hover:border-amber-500 hover:bg-amber-100/70 transition-all cursor-pointer flex flex-col justify-between"
@@ -1165,13 +1188,9 @@ export const PaginaMapaReservas: React.FC = () => {
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="font-['Manrope'] text-2xl font-black text-amber-950">{reservasCredito.length}</span>
-            <span className="text-xs font-bold text-amber-800">
-              {formatarMoeda(totalValorCredito)}
-            </span>
+            <span className="text-xs font-bold text-amber-800">{formatarMoeda(totalValorCredito)}</span>
           </div>
-          <span className="text-[10px] font-bold text-amber-900 mt-2 block">
-            Filtrar e gerenciar créditos →
-          </span>
+          <span className="text-[10px] font-bold text-amber-900 mt-2 block">Filtrar e gerenciar créditos →</span>
         </div>
       </div>
 

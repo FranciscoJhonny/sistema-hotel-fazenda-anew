@@ -1,5 +1,5 @@
-import React, { useMemo, useState, useEffect } from "react";
 import {
+  AlertTriangle,
   Bed,
   Check,
   ChevronLeft,
@@ -10,13 +10,12 @@ import {
   Search,
   Trash2,
   X,
-  AlertTriangle,
 } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { ModalConfirmacao } from "../componentes/comuns/ModalConfirmacao";
 import { useHotel } from "../contextos/ContextoHotel";
 import { BlocoQuarto, CategoriaQuarto, Quarto, StatusQuarto } from "../tipos";
-import { ModalConfirmacao } from "../componentes/comuns/ModalConfirmacao";
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (PostgreSQL)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -93,14 +92,12 @@ export const PaginaQuartos: React.FC = () => {
   const [quartoParaExcluir, setQuartoParaExcluir] = useState<any | null>(null);
   const [carregando, setCarregando] = useState(false);
 
-  // Estados de feedback visual
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
+  const [erroPagina, setErroPagina] = useState<string | null>(null);
   const [erroModal, setErroModal] = useState<string | null>(null);
 
-  // Paginação
   const [paginaAtual, setPaginaAtual] = useState(1);
 
-  // Normalização de quartos garantindo leitura de quartoid
   const quartosNormalizados = useMemo(() => {
     return (quartos || []).map((q: any) => ({
       ...q,
@@ -164,14 +161,19 @@ export const PaginaQuartos: React.FC = () => {
     [busca, filtroStatus, quartosNormalizados]
   );
 
-  // Reseta para a primeira página ao filtrar
   useEffect(() => {
     setPaginaAtual(1);
   }, [busca, filtroStatus]);
 
-  // Cálculos de paginação
   const totalItens = quartosFiltrados.length;
   const totalPaginas = Math.max(1, Math.ceil(totalItens / ITENS_POR_PAGINA));
+
+  useEffect(() => {
+    if (paginaAtual > totalPaginas) {
+      setPaginaAtual(totalPaginas);
+    }
+  }, [totalPaginas, paginaAtual]);
+
   const indiceInicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
   const indiceFim = Math.min(indiceInicio + ITENS_POR_PAGINA, totalItens);
   const quartosPaginados = useMemo(() => {
@@ -180,6 +182,7 @@ export const PaginaQuartos: React.FC = () => {
 
   const exibirSucesso = (msg: string) => {
     setMensagemSucesso(msg);
+    setErroPagina(null);
     setTimeout(() => setMensagemSucesso(null), 4000);
   };
 
@@ -228,7 +231,6 @@ export const PaginaQuartos: React.FC = () => {
     try {
       const qId = quartoEditando ? getVal(quartoEditando, "quartoid", "quartoId") : null;
 
-      // Proteção de strings para evitar erro com undefined
       const dados: any = {
         ...(qId ? { quartoId: qId } : {}),
         numero: (formulario.numero || "").trim(),
@@ -272,12 +274,15 @@ export const PaginaQuartos: React.FC = () => {
       setQuartoParaExcluir(null);
 
       if (resultado && resultado.sucesso === false) {
-        setErroModal(resultado.mensagem);
+        setErroPagina(resultado.mensagem || "Não foi possível excluir o quarto.");
+        setTimeout(() => setErroPagina(null), 4500);
       } else {
         exibirSucesso(resultado?.mensagem || "Quarto excluído com sucesso.");
       }
     } catch (error: any) {
-      setErroModal(error?.message || "Não foi possível excluir o quarto.");
+      setQuartoParaExcluir(null);
+      setErroPagina(error?.message || "Não foi possível excluir o quarto.");
+      setTimeout(() => setErroPagina(null), 4500);
     } finally {
       setCarregando(false);
     }
@@ -307,11 +312,18 @@ export const PaginaQuartos: React.FC = () => {
         </button>
       </div>
 
-      {/* Banner de Sucesso */}
+      {/* Banners de Feedback */}
       {mensagemSucesso && (
         <div className="flex items-center gap-2 rounded-xl border border-[#92c89d] bg-[#e6f4ea] px-4 py-3 text-xs font-semibold text-[#053d1e] animate-in fade-in">
           <Check className="h-4 w-4" />
           {mensagemSucesso}
+        </div>
+      )}
+
+      {erroPagina && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900 animate-in fade-in">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+          {erroPagina}
         </div>
       )}
 
@@ -366,7 +378,6 @@ export const PaginaQuartos: React.FC = () => {
               ) : (
                 quartosPaginados.map((quarto) => (
                   <tr key={String(quarto.quartoid)} className="hover:bg-[#f8f9fa]">
-                    {/* Coluna ID */}
                     <td className="px-4 py-3">
                       <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 font-bold font-mono text-[11px]">
                         #{quarto.quartoid}
@@ -488,7 +499,6 @@ export const PaginaQuartos: React.FC = () => {
           aria-modal="true"
         >
           <div className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-[#c1c9bf] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            {/* Topo Verde */}
             <div className="bg-[#053d1e] px-6 py-4 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-white/10 rounded-xl">
@@ -496,7 +506,9 @@ export const PaginaQuartos: React.FC = () => {
                 </div>
                 <div>
                   <h2 className="text-base font-bold font-['Manrope'] text-white">
-                    {quartoEditando ? `Editar Quarto #${getVal(quartoEditando, "quartoid", "quartoId")}` : "Novo Quarto"}
+                    {quartoEditando
+                      ? `Editar Quarto #${getVal(quartoEditando, "quartoid", "quartoId")}`
+                      : "Novo Quarto"}
                   </h2>
                   <p className="text-xs text-white/80">
                     {quartoEditando
@@ -515,7 +527,6 @@ export const PaginaQuartos: React.FC = () => {
               </button>
             </div>
 
-            {/* Conteúdo do Formulário */}
             <form onSubmit={salvar} className="p-6 space-y-4 overflow-y-auto flex-1">
               {erroModal && (
                 <div className="flex items-center gap-2.5 rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-900 animate-in fade-in">
@@ -530,9 +541,7 @@ export const PaginaQuartos: React.FC = () => {
                   <input
                     required
                     value={formulario.numero}
-                    onChange={(evento) =>
-                      atualizarCampo("numero", evento.target.value)
-                    }
+                    onChange={(evento) => atualizarCampo("numero", evento.target.value)}
                     placeholder="Ex: 01, 102, etc."
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none focus:border-[#053d1e]"
                   />
@@ -555,9 +564,7 @@ export const PaginaQuartos: React.FC = () => {
                   Bloco *
                   <select
                     value={formulario.bloco}
-                    onChange={(evento) =>
-                      atualizarCampo("bloco", evento.target.value)
-                    }
+                    onChange={(evento) => atualizarCampo("bloco", evento.target.value)}
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none cursor-pointer"
                   >
                     {blocos.map((b) => (
@@ -572,9 +579,7 @@ export const PaginaQuartos: React.FC = () => {
                   Categoria *
                   <select
                     value={formulario.categoria}
-                    onChange={(evento) =>
-                      atualizarCampo("categoria", evento.target.value)
-                    }
+                    onChange={(evento) => atualizarCampo("categoria", evento.target.value)}
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none cursor-pointer"
                   >
                     {categorias.map((item) => (
@@ -593,10 +598,7 @@ export const PaginaQuartos: React.FC = () => {
                     required
                     value={formulario.quantidadecamascasal ?? 0}
                     onChange={(evento) =>
-                      atualizarCampo(
-                        "quantidadecamascasal",
-                        Number(evento.target.value)
-                      )
+                      atualizarCampo("quantidadecamascasal", Number(evento.target.value))
                     }
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none focus:border-[#053d1e]"
                   />
@@ -610,10 +612,7 @@ export const PaginaQuartos: React.FC = () => {
                     required
                     value={formulario.quantidadecamassolteiro ?? 0}
                     onChange={(evento) =>
-                      atualizarCampo(
-                        "quantidadecamassolteiro",
-                        Number(evento.target.value)
-                      )
+                      atualizarCampo("quantidadecamassolteiro", Number(evento.target.value))
                     }
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none focus:border-[#053d1e]"
                   />
@@ -623,9 +622,7 @@ export const PaginaQuartos: React.FC = () => {
                   Status *
                   <select
                     value={formulario.status}
-                    onChange={(evento) =>
-                      atualizarCampo("status", evento.target.value)
-                    }
+                    onChange={(evento) => atualizarCampo("status", evento.target.value)}
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none cursor-pointer"
                   >
                     {statusSelecionaveis.map((item) => (
@@ -640,9 +637,7 @@ export const PaginaQuartos: React.FC = () => {
                   Descrição
                   <textarea
                     value={formulario.descricao}
-                    onChange={(evento) =>
-                      atualizarCampo("descricao", evento.target.value)
-                    }
+                    onChange={(evento) => atualizarCampo("descricao", evento.target.value)}
                     placeholder="Descrição opcional do quarto..."
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none focus:border-[#053d1e]"
                     rows={2}
@@ -653,9 +648,7 @@ export const PaginaQuartos: React.FC = () => {
                   Comodidades
                   <textarea
                     value={formulario.comodidades}
-                    onChange={(evento) =>
-                      atualizarCampo("comodidades", evento.target.value)
-                    }
+                    onChange={(evento) => atualizarCampo("comodidades", evento.target.value)}
                     placeholder="Ex.: Ar-condicionado, TV, frigobar"
                     className="mt-1 w-full rounded-lg border border-[#c1c9bf] bg-[#f8f9fa] px-3 py-2 text-sm font-normal outline-none focus:border-[#053d1e]"
                     rows={2}
@@ -663,7 +656,6 @@ export const PaginaQuartos: React.FC = () => {
                 </label>
               </div>
 
-              {/* Rodapé da Modal */}
               <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
                 <button
                   type="button"

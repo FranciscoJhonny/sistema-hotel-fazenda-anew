@@ -1,25 +1,25 @@
-import React, { useState, useEffect, useMemo } from 'react';
 import {
-  X,
-  CreditCard,
-  CheckCircle2,
   AlertCircle,
-  LoaderCircle,
+  CheckCircle2,
   Clock,
+  CreditCard,
+  FileDown,
+  Gift,
+  LoaderCircle,
   ShieldCheck,
   Sparkles,
   Users,
-  FileDown,
-  Gift
+  X,
 } from 'lucide-react';
-import { CadastroFnrh, Pacote } from '../../tipos';
-import { FnrhService } from '../../servicos/api/FnrhService';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useHotel } from '../../contextos/ContextoHotel';
+import { FnrhService } from '../../servicos/api/FnrhService';
+import { CadastroFnrh, Pacote } from '../../tipos';
 import {
-  formatarMoeda,
   aplicarMascaraMoeda,
+  calcularIdadeNumerica,
   desformatarMoeda,
-  calcularIdadeNumerica
+  formatarMoeda,
 } from '../../utilitarios/formatadores';
 import { exportarVoucherReservaPdf } from '../../utilitarios/geradorVoucherPdf';
 
@@ -61,7 +61,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
       if (cadastro.acompanhantes && cadastro.acompanhantes.length > 0) {
         cadastro.acompanhantes.forEach((a: any) => {
           if (a.cortesia) return;
-          const idade = a.datanascimento ? calcularIdadeNumerica(a.datanascimento) : (a.menoridade ? 8 : 30);
+          const idade = a.datanascimento ? calcularIdadeNumerica(a.datanascimento) : a.menoridade ? 8 : 30;
           if (idade <= 5) pesosPagantes += 0;
           else if (idade <= 11) pesosPagantes += 0.5;
           else pesosPagantes += 1;
@@ -77,7 +77,6 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
     return 550;
   }, [pacoteSugerido, valorTotalSugerido, cadastro]);
 
-  // Classificação dos acompanhantes e tarifas (considerando cortesia individual)
   const acompanhantesETarifas = useMemo(() => {
     if (!cadastro) return [];
     const lista: Array<{
@@ -97,7 +96,6 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
     );
     const idadeTitular = cadastro.datanascimento ? calcularIdadeNumerica(cadastro.datanascimento) : 30;
 
-    // Titular
     if (titularCortesia) {
       lista.push({
         nome: cadastro.nomecompleto || 'Titular da Reserva',
@@ -124,7 +122,6 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
       });
     }
 
-    // Acompanhantes
     if (cadastro.acompanhantes && cadastro.acompanhantes.length > 0) {
       cadastro.acompanhantes.forEach((acomp: any) => {
         let idade = 30;
@@ -225,9 +222,10 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
         setValorSinal('');
       }
 
-      const fp = cadastro.forma_pagamento && cadastro.forma_pagamento !== 'CHECKOUT'
-        ? cadastro.forma_pagamento
-        : 'PIX';
+      const fp =
+        cadastro.forma_pagamento && cadastro.forma_pagamento !== 'CHECKOUT'
+          ? cadastro.forma_pagamento
+          : 'PIX';
       setFormaPagamento(fp);
       setComprovante(cadastro.comprovante_url || '');
       setErro(null);
@@ -241,14 +239,12 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
     setErro(null);
     if (marcado) {
       setValorSinal(aplicarMascaraMoeda(0));
+    } else if (cadastro.valor_sinal > 0) {
+      setValorSinal(aplicarMascaraMoeda(cadastro.valor_sinal));
+    } else if (sinalCalculado > 0) {
+      setValorSinal(aplicarMascaraMoeda(sinalCalculado));
     } else {
-      if (cadastro.valor_sinal > 0) {
-        setValorSinal(aplicarMascaraMoeda(cadastro.valor_sinal));
-      } else if (sinalCalculado > 0) {
-        setValorSinal(aplicarMascaraMoeda(sinalCalculado));
-      } else {
-        setValorSinal('');
-      }
+      setValorSinal('');
     }
   };
 
@@ -278,6 +274,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
 
   const handleConfirmar = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (carregando) return;
     setErro(null);
 
     let valorNumerico = 0;
@@ -292,42 +289,41 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
 
     setCarregando(true);
 
-    const fpEnvio = !formaPagamento || formaPagamento === 'CHECKOUT' ? 'DINHEIRO' : formaPagamento;
-
-    const res = await FnrhService.confirmarSinalFnrh({
-      cadastroid: cadastro.cadastroid,
-      valorSinal: semSinal ? 0 : valorNumerico,
-      formaPagamento: fpEnvio,
-      usuarioId: usuarioAtual?.usuarioid,
-      comprovanteUrl: semSinal ? 'Sem sinal (pagamento 100% no check-out)' : (comprovante || undefined),
-    });
-
-    if (!res.sucesso) {
-      setCarregando(false);
-      setErro(res.mensagem || 'Não foi possível confirmar a liberação da reserva.');
-      return;
-    }
-
-    if (totalCalculado && totalCalculado > 0) {
-      cadastro.valor_total = totalCalculado;
-    }
-
     try {
-      await recarregarDados();
-    } catch (e) {
-      console.warn('Aviso ao recarregar dados do hotel:', e);
+      const fpEnvio = !formaPagamento || formaPagamento === 'CHECKOUT' ? 'DINHEIRO' : formaPagamento;
+
+      const res = await FnrhService.confirmarSinalFnrh({
+        cadastroid: cadastro.cadastroid,
+        valorSinal: semSinal ? 0 : valorNumerico,
+        formaPagamento: fpEnvio,
+        usuarioId: usuarioAtual?.usuarioid,
+        comprovanteUrl: semSinal ? 'Sem sinal (pagamento 100% no check-out)' : comprovante || undefined,
+      });
+
+      if (!res.sucesso) {
+        setErro(res.mensagem || 'Não foi possível confirmar a liberação da reserva.');
+        return;
+      }
+
+      if (totalCalculado && totalCalculado > 0) {
+        cadastro.valor_total = totalCalculado;
+      }
+
+      // Sincroniza o contexto global em segundo plano sem travar o fechamento da modal
+      recarregarDados(true);
+
+      onSucesso(semSinal ? 'Cadastro liberado sem sinal (pagamento 100% no check-out)!' : res.mensagem);
+      onFechar();
+    } catch (err: any) {
+      setErro(err?.message || 'Erro de comunicação ao confirmar sinal.');
     } finally {
       setCarregando(false);
     }
-
-    onSucesso(semSinal ? 'Cadastro liberado sem sinal (pagamento 100% no check-out)!' : res.mensagem);
-    onFechar();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
       <div className="relative w-full max-w-3xl rounded-2xl bg-white shadow-2xl border border-[#c1c9bf] overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-200">
-        
         {/* Cabeçalho */}
         <div className="bg-[#053d1e] px-6 py-4 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -335,9 +331,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
               <CreditCard className="w-5 h-5 text-emerald-300" />
             </div>
             <div>
-              <h2 className="text-base font-bold font-['Manrope']">
-                Confirmar Sinal da Reserva (50%)
-              </h2>
+              <h2 className="text-base font-bold font-['Manrope']">Confirmar Sinal da Reserva (50%)</h2>
               <p className="text-xs text-white/80">
                 Cadastro #{cadastro.cadastroid} • {cadastro.nomecompleto || 'Cliente sem nome'}
               </p>
@@ -353,7 +347,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white border border-white/20 transition-colors cursor-pointer disabled:opacity-50"
             >
               {gerandoVoucher ? (
-                <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                <LoaderCircle className="w-3.5 h-3.5 animate-spin text-emerald-200" />
               ) : (
                 <FileDown className="w-3.5 h-3.5 text-emerald-300" />
               )}
@@ -361,6 +355,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
             </button>
 
             <button
+              type="button"
               onClick={onFechar}
               className="text-white/70 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
             >
@@ -381,7 +376,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
             {/* COLUNA ESQUERDA: Resumo Financeiro e Composição de Hóspedes */}
             <div className="space-y-3.5">
-              {totalCalculado >= 0 ? (
+              {totalCalculado >= 0 && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-950 space-y-2.5">
                   <div className="grid grid-cols-2 gap-2 pb-2 border-b border-emerald-200/70">
                     <div>
@@ -418,7 +413,6 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                     </div>
                   )}
 
-                  {/* Lista de Hóspedes e Tarifas */}
                   {acompanhantesETarifas.length > 0 && (
                     <div className="pt-2 border-t border-emerald-200/80 space-y-1.5">
                       <span className="font-bold text-[11px] text-emerald-950 flex items-center gap-1">
@@ -429,11 +423,10 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                         {acompanhantesETarifas.map((h, i) => (
                           <div
                             key={i}
-                            className={`flex items-center justify-between p-2 rounded-lg border text-xs ${
-                              h.ehCortesia
+                            className={`flex items-center justify-between p-2 rounded-lg border text-xs ${h.ehCortesia
                                 ? 'bg-purple-50/90 border-purple-200'
                                 : 'bg-white/95 border-emerald-200/80'
-                            }`}
+                              }`}
                           >
                             <div className="truncate mr-2">
                               <span className="font-bold text-slate-800 block truncate">{h.nome}</span>
@@ -445,7 +438,10 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                               <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${h.badgeClasse}`}>
                                 {h.tarifaTexto}
                               </span>
-                              <span className={`font-extrabold font-['Manrope'] text-xs ${h.ehCortesia ? 'text-purple-900' : 'text-[#053d1e]'}`}>
+                              <span
+                                className={`font-extrabold font-['Manrope'] text-xs ${h.ehCortesia ? 'text-purple-900' : 'text-[#053d1e]'
+                                  }`}
+                              >
                                 {formatarMoeda(h.valor)}
                               </span>
                             </div>
@@ -455,7 +451,7 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                     </div>
                   )}
                 </div>
-              ) : null}
+              )}
 
               <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-3 text-xs text-emerald-900">
                 <div className="flex items-center gap-1.5 font-bold mb-1">
@@ -463,7 +459,9 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                   <span>Ao confirmar a liberação:</span>
                 </div>
                 <ul className="list-disc list-inside space-y-0.5 text-emerald-800 text-[11px]">
-                  <li>Cadastro marcado como <strong>Liberado para Reserva</strong>.</li>
+                  <li>
+                    Cadastro marcado como <strong>Liberado para Reserva</strong>.
+                  </li>
                   <li>Titular e acompanhantes sincronizados no sistema.</li>
                   <li>Quarto pronto para alocação no mapa de ocupação.</li>
                 </ul>
@@ -472,7 +470,6 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
 
             {/* COLUNA DIREITA: Dados do Recebimento e Voucher */}
             <div className="space-y-3.5">
-              {/* Checkbox: Pagar tudo no Check-out */}
               <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 transition-all">
                 <label className="flex items-start gap-2.5 cursor-pointer select-none">
                   <input
@@ -492,7 +489,6 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                 </label>
               </div>
 
-              {/* Valor do Sinal */}
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-slate-700">
@@ -516,15 +512,13 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                   placeholder="R$ 0,00"
                   value={valorSinal}
                   onChange={(e) => setValorSinal(aplicarMascaraMoeda(e.target.value))}
-                  className={`w-full px-3.5 py-2 rounded-xl border text-sm font-bold outline-none transition-all ${
-                    semSinal
+                  className={`w-full px-3.5 py-2 rounded-xl border text-sm font-bold outline-none transition-all ${semSinal
                       ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
                       : 'border-[#c1c9bf] bg-white text-slate-800 focus:border-[#053d1e]'
-                  }`}
+                    }`}
                 />
               </div>
 
-              {/* Forma de Pagamento */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Forma de Pagamento do Sinal {!semSinal && '*'}
@@ -533,11 +527,10 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                   disabled={semSinal}
                   value={formaPagamento === 'CHECKOUT' ? 'DINHEIRO' : formaPagamento}
                   onChange={(e) => setFormaPagamento(e.target.value)}
-                  className={`w-full px-3 py-2 rounded-xl border text-xs outline-none transition-all ${
-                    semSinal
+                  className={`w-full px-3 py-2 rounded-xl border text-xs outline-none transition-all ${semSinal
                       ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
                       : 'border-[#c1c9bf] bg-white font-semibold focus:border-[#053d1e]'
-                  }`}
+                    }`}
                 >
                   <option value="PIX">PIX</option>
                   <option value="CARTAO_CREDITO">Cartão de Crédito</option>
@@ -548,7 +541,6 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
                 </select>
               </div>
 
-              {/* Comprovante / Observação */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {semSinal ? 'Observação interna (opcional)' : 'Comprovante / Código da Transação (opcional)'}
@@ -591,11 +583,8 @@ export const ModalConfirmarSinalFnrh: React.FC<ModalConfirmarSinalFnrhProps> = (
               <button
                 type="submit"
                 disabled={carregando}
-                className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-white transition-all disabled:opacity-50 shadow-xs cursor-pointer ${
-                  semSinal
-                    ? 'bg-amber-700 hover:bg-amber-800'
-                    : 'bg-emerald-700 hover:bg-emerald-800'
-                }`}
+                className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-white transition-all disabled:opacity-50 shadow-xs cursor-pointer ${semSinal ? 'bg-amber-700 hover:bg-amber-800' : 'bg-emerald-700 hover:bg-emerald-800'
+                  }`}
               >
                 {carregando ? (
                   <>
