@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ContextoHotelProvider, useHotel } from './contextos/ContextoHotel';
 import { PaginaNavegacao } from './tipos';
 import { BarraLateral } from './componentes/layout/BarraLateral';
@@ -34,28 +34,37 @@ const ConteudoPrincipal: React.FC = () => {
   const { paginaAtual, autenticado, carregando, usuarioAtual, navegarPara, abaDashboard } = useHotel();
   const [mobileMenuAberto, setMobileMenuAberto] = React.useState(false);
 
+  // Redirecionamento seguro de permissão dentro de useEffect (evita dupla renderização no login)
+  useEffect(() => {
+    if (!autenticado || paginaAtual === 'login') return;
+
+    const paginasPermitidasRecepcao: PaginaNavegacao[] = ['checkin', 'checkout', 'produtos', 'quartos'];
+    if (usuarioAtual?.perfil === 'RECEPCAO' && !paginasPermitidasRecepcao.includes(paginaAtual)) {
+      navegarPara('checkin');
+      return;
+    }
+
+    if (
+      (usuarioAtual?.perfil === 'DIRETORIA' || usuarioAtual?.perfil === 'EXECUTIVO') &&
+      paginaAtual !== 'dashboard-executivo'
+    ) {
+      navegarPara('dashboard-executivo');
+      return;
+    }
+
+    if (paginaAtual === 'usuarios' && usuarioAtual?.perfil !== 'MASTER' && usuarioAtual?.perfil !== 'ADMIN') {
+      const destino: PaginaNavegacao =
+        usuarioAtual?.perfil === 'RECEPCAO'
+          ? 'checkin'
+          : usuarioAtual?.perfil === 'DIRETORIA' || usuarioAtual?.perfil === 'EXECUTIVO'
+            ? 'dashboard-executivo'
+            : 'dashboard';
+      navegarPara(destino);
+    }
+  }, [autenticado, paginaAtual, usuarioAtual?.perfil, navegarPara]);
+
   if (!autenticado || paginaAtual === 'login') {
     return <PaginaLogin />;
-  }
-
-  // Trava de permissão: Perfil RECEPCAO pode acessar exclusivamente Check-in, Check-out, Produto e Quartos
-  const paginasPermitidasRecepcao: PaginaNavegacao[] = ['checkin', 'checkout', 'produtos', 'quartos'];
-  if (usuarioAtual?.perfil === 'RECEPCAO' && !paginasPermitidasRecepcao.includes(paginaAtual)) {
-    navegarPara('checkin');
-    return null;
-  }
-
-  // Trava de permissão: Perfil DIRETORIA/EXECUTIVO acessa exclusivamente o Dashboard Executivo
-  if ((usuarioAtual?.perfil === 'DIRETORIA' || usuarioAtual?.perfil === 'EXECUTIVO') && paginaAtual !== 'dashboard-executivo') {
-    navegarPara('dashboard-executivo');
-    return null;
-  }
-
-  // Trava de permissão: Perfil diferente de MASTER ou ADMIN tentando acessar a Gestão de Usuários
-  if (paginaAtual === 'usuarios' && usuarioAtual?.perfil !== 'MASTER' && usuarioAtual?.perfil !== 'ADMIN') {
-    const destino = usuarioAtual?.perfil === 'RECEPCAO' ? 'checkin' : usuarioAtual?.perfil === 'DIRETORIA' || usuarioAtual?.perfil === 'EXECUTIVO' ? 'dashboard-executivo' : 'dashboard';
-    navegarPara(destino);
-    return null;
   }
 
   const renderizarPagina = () => {
@@ -101,13 +110,11 @@ const ConteudoPrincipal: React.FC = () => {
 
   return (
     <div className="flex min-h-screen bg-[#f8f9fa] text-[#191c1d] font-['Inter'] antialiased">
-      {/* Barra Lateral de Navegação */}
       <BarraLateral
         abertoMobile={mobileMenuAberto}
         onFecharMobile={() => setMobileMenuAberto(false)}
       />
 
-      {/* Área de Conteúdo Principal */}
       <div className="flex-1 flex flex-col min-w-0 md:pl-64 print:pl-0">
         <BarraSuperior onAbrirMobile={() => setMobileMenuAberto(true)} />
         <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto print:p-0 print:m-0 print:max-w-none">

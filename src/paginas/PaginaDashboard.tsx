@@ -22,7 +22,6 @@ type QuartoEnriquecido = Quarto & {
   proximaReserva: Reserva | null;
 };
 
-// Helper universal para compatibilidade camelCase (.NET) e lowercase (PostgreSQL)
 const getVal = (obj: any, campoMin: string, campoCamel: string): any => {
   if (!obj) return undefined;
   return obj[campoMin] !== undefined ? obj[campoMin] : obj[campoCamel];
@@ -37,14 +36,12 @@ export const PaginaDashboard: React.FC = () => {
   const {
     quartos,
     reservas,
-    dataSistema,
     hospedes,
     navegarPara,
     realizarCheckin,
     realizarCheckout,
   } = useHotel();
 
-  // Estados locais
   const [quartoSelecionado, setQuartoSelecionado] = useState<Quarto | null>(null);
   const [modalDetalhesAberto, setModalDetalhesAberto] = useState(false);
   const [modalNovaReservaAberto, setModalNovaReservaAberto] = useState(false);
@@ -52,7 +49,6 @@ export const PaginaDashboard: React.FC = () => {
   const [filtroStatus, setFiltroStatus] = useState<string>('TODOS');
   const [feedbackAcao, setFeedbackAcao] = useState<string | null>(null);
 
-  // Campo de data para consulta
   const [dataConsulta, setDataConsulta] = useState<string>(() => {
     const hoje = new Date();
     const ano = hoje.getFullYear();
@@ -61,25 +57,42 @@ export const PaginaDashboard: React.FC = () => {
     return `${ano}-${mes}-${dia}`;
   });
 
-  const dataHojeStr = dataSistema ? extrairDataIso(dataSistema) : new Date().toISOString().slice(0, 10);
+  // Mapas O(1) para evitar varredura linear repetida
+  const hospedesMap = useMemo(() => {
+    const map = new Map<number, any>();
+    (hospedes || []).forEach((h: any) => {
+      map.set(Number(getVal(h, 'hospedeid', 'hospedeId')), h);
+    });
+    return map;
+  }, [hospedes]);
 
-  // Normalização de reservas para garantir dados preenchidos
+  const quartosMap = useMemo(() => {
+    const map = new Map<number, any>();
+    (quartos || []).forEach((q: any) => {
+      map.set(Number(getVal(q, 'quartoid', 'quartoId')), q);
+    });
+    return map;
+  }, [quartos]);
+
+  // Normalização O(N) usando Map em vez de .find()
   const reservasNormalizadas = useMemo(() => {
     return (reservas || []).map((r: any) => {
       const hospedeId = Number(getVal(r, 'hospedeid', 'hospedeId'));
       const quartoId = Number(getVal(r, 'quartoid', 'quartoId'));
-      const hospedeObj = hospedes?.find((h: any) => Number(getVal(h, 'hospedeid', 'hospedeId')) === hospedeId);
-      const quartoObj = quartos?.find((q: any) => Number(getVal(q, 'quartoid', 'quartoId')) === quartoId);
+
+      const nomeDireto = getVal(r, 'hospedenome', 'hospedeNome');
+      const numDireto = getVal(r, 'quartonumero', 'quartoNumero');
 
       const nomeHospede =
-        getVal(r, 'hospedenome', 'hospedeNome') ||
-        hospedeObj?.nomecompleto ||        
+        (nomeDireto && nomeDireto !== 'Hóspede não encontrado' ? nomeDireto : '') ||
+        hospedesMap.get(hospedeId)?.nomecompleto ||
         `Hóspede #${hospedeId}`;
 
+      const quartoObj = numDireto && numDireto !== 'N/A' ? null : quartosMap.get(quartoId);
       const numQuarto =
-        getVal(r, 'quartonumero', 'quartoNumero') ||
+        (numDireto && numDireto !== 'N/A' ? numDireto : '') ||
         quartoObj?.numero ||
-        quartoObj?.codigoidentificador ||        
+        quartoObj?.codigoidentificador ||
         '';
 
       return {
@@ -97,7 +110,19 @@ export const PaginaDashboard: React.FC = () => {
         quartonumero: numQuarto,
       };
     });
-  }, [reservas, hospedes, quartos]);
+  }, [reservas, hospedesMap, quartosMap]);
+
+  // Agrupa reservas ativas por quarto em uma única passada O(N)
+  const reservasAtivasPorQuarto = useMemo(() => {
+    const map = new Map<number, any[]>();
+    for (const r of reservasNormalizadas) {
+      if (r.statusreserva === 'CANCELADA' || r.statusreserva === 'CONCLUIDA') continue;
+      const lista = map.get(r.quartoid);
+      if (lista) lista.push(r);
+      else map.set(r.quartoid, [r]);
+    }
+    return map;
+  }, [reservasNormalizadas]);
 
   const quartosFisicos = useMemo(() => {
     return (quartos || []).filter((q: any) => {
@@ -108,9 +133,9 @@ export const PaginaDashboard: React.FC = () => {
     });
   }, [quartos]);
 
-  // CÁLCULO DINÂMICO DOS QUARTOS BASEADO NAS RESERVAS E DATA
   const quartosEnriquecidos: QuartoEnriquecido[] = useMemo(() => {
-    if (!quartosFisicos || !reservasNormalizadas) return [];
+    if (!quartosFisicos.length) return [];
+    const dataAlvo = new Date(`${dataConsulta}T12:00:00`);
 
     return quartosFisicos.map((quarto: any) => {
       const qStatus = (quarto.status || '').toUpperCase();
@@ -126,15 +151,7 @@ export const PaginaDashboard: React.FC = () => {
         };
       }
 
-      const reservasDoQuarto = reservasNormalizadas.filter(
-        (r: any) =>
-          Number(r.quartoid) === qId &&
-          r.statusreserva !== 'CANCELADA' &&
-          r.statusreserva !== 'CONCLUIDA'
-      );
-
-      const dataAlvo = new Date(`${dataConsulta}T12:00:00`);
-
+      const reservasDoQuarto = reservasAtivasPorQuarto.get(qId) || [];
       const { status, reservaAtiva, proximaReserva } = calcularStatusQuarto(
         reservasDoQuarto,
         dataAlvo,
@@ -149,22 +166,45 @@ export const PaginaDashboard: React.FC = () => {
         proximaReserva,
       };
     });
-  }, [quartosFisicos, reservasNormalizadas, dataConsulta]);
+  }, [quartosFisicos, reservasAtivasPorQuarto, dataConsulta]);
 
-  // Métricas baseadas no status CALCULADO
-  const totalQuartos = quartosEnriquecidos.length || 0;
-  const quartosOcupados = quartosEnriquecidos.filter((q) => q.statusCalculado === 'OCUPADO').length;
-  const quartosReservados = quartosEnriquecidos.filter((q) => q.statusCalculado === 'RESERVADO').length;
-  const quartosAguardando = quartosEnriquecidos.filter((q) => q.statusCalculado === 'AGUARDANDO_CHECKIN').length;
-  const quartosDisponiveis = quartosEnriquecidos.filter((q) => q.statusCalculado === 'DISPONIVEL').length;
-  const quartosManutencao = quartosEnriquecidos.filter((q) => q.statusCalculado === 'MANUTENCAO').length;
-  const quartosALimpar = quartosEnriquecidos.filter((q) => q.statusCalculado === 'A_LIMPAR').length;
-  const quartosEmLimpeza = quartosEnriquecidos.filter((q) => q.statusCalculado === 'EM_LIMPEZA').length;
+  // Calcula todas as contagens de status em uma única passada
+  const metricas = useMemo(() => {
+    const total = quartosEnriquecidos.length;
+    let ocupados = 0;
+    let reservados = 0;
+    let aguardando = 0;
+    let disponiveis = 0;
+    let manutencao = 0;
+    let aLimpar = 0;
+    let emLimpeza = 0;
 
-  const taxaOcupacao = totalQuartos > 0 ? Math.round((quartosOcupados / totalQuartos) * 100) : 0;
-  const taxaDisponiveis = totalQuartos > 0 ? Math.round((quartosDisponiveis / totalQuartos) * 100) : 0;
+    for (const q of quartosEnriquecidos) {
+      switch (q.statusCalculado) {
+        case 'OCUPADO': ocupados++; break;
+        case 'RESERVADO': reservados++; break;
+        case 'AGUARDANDO_CHECKIN': aguardando++; break;
+        case 'DISPONIVEL': disponiveis++; break;
+        case 'MANUTENCAO': manutencao++; break;
+        case 'A_LIMPAR': aLimpar++; break;
+        case 'EM_LIMPEZA': emLimpeza++; break;
+      }
+    }
 
-  // Reservas de check-in para a data
+    return {
+      total,
+      ocupados,
+      reservados,
+      aguardando,
+      disponiveis,
+      manutencao,
+      aLimpar,
+      emLimpeza,
+      taxaOcupacao: total > 0 ? Math.round((ocupados / total) * 100) : 0,
+      taxaDisponiveis: total > 0 ? Math.round((disponiveis / total) * 100) : 0,
+    };
+  }, [quartosEnriquecidos]);
+
   const checkinsHoje = useMemo(() => {
     return reservasNormalizadas.filter((r: any) => {
       const statusValido = r.statusreserva === 'PRE_RESERVA' || r.statusreserva === 'RESERVADO';
@@ -172,32 +212,22 @@ export const PaginaDashboard: React.FC = () => {
     });
   }, [reservasNormalizadas, dataConsulta]);
 
-  // Reservas de saída para a data
   const checkoutsHoje = useMemo(() => {
     return reservasNormalizadas.filter((r: any) => {
       return r.statusreserva === 'HOSPEDADO' && r.datasaida === dataConsulta;
     });
   }, [reservasNormalizadas, dataConsulta]);
 
-  // Total de hóspedes no local
   const hospedesPresentes = useMemo(() => {
     return reservasNormalizadas
       .filter((r: any) => r.statusreserva === 'HOSPEDADO')
       .reduce((acc: number, curr: any) => acc + (curr.adultos || 0) + (curr.criancas || 0), 0);
   }, [reservasNormalizadas]);
 
-  // Filtragem dos quartos baseada no status CALCULADO
   const quartosFiltrados = useMemo(() => {
-    return quartosEnriquecidos.filter((q) => {
-      if (filtroStatus === 'TODOS') return true;
-      return q.statusCalculado === filtroStatus;
-    });
+    if (filtroStatus === 'TODOS') return quartosEnriquecidos;
+    return quartosEnriquecidos.filter((q) => q.statusCalculado === filtroStatus);
   }, [quartosEnriquecidos, filtroStatus]);
-
-  const handleAbrirDetalhesQuarto = (quarto: Quarto) => {
-    setQuartoSelecionado(quarto);
-    setModalDetalhesAberto(true);
-  };
 
   const handleNovaReservaParaQuarto = (quarto: Quarto) => {
     setQuartoParaReserva(quarto);
@@ -241,7 +271,6 @@ export const PaginaDashboard: React.FC = () => {
 
       {/* 1. SEÇÃO DE CARDS DE MÉTRICAS OPERACIONAIS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Ocupação Atual */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex justify-between items-center mb-1">
@@ -251,23 +280,22 @@ export const PaginaDashboard: React.FC = () => {
               </span>
             </div>
             <div className="flex items-baseline gap-2 mt-1">
-              <h3 className="font-['Manrope'] text-3xl font-extrabold text-[#111827]">{taxaOcupacao}%</h3>
+              <h3 className="font-['Manrope'] text-3xl font-extrabold text-[#111827]">{metricas.taxaOcupacao}%</h3>
             </div>
             <p className="text-xs text-[#6b7280] mt-1 font-medium">
-              {quartosOcupados} de {totalQuartos} Ocupados
+              {metricas.ocupados} de {metricas.total} Ocupados
             </p>
           </div>
           <div className="mt-4">
             <div className="w-full bg-[#f3f4f6] h-2 rounded-full overflow-hidden">
               <div
                 className="bg-[#245437] h-full rounded-full transition-all duration-500"
-                style={{ width: `${taxaOcupacao}%` }}
+                style={{ width: `${metricas.taxaOcupacao}%` }}
               />
             </div>
           </div>
         </div>
 
-        {/* Card 2: Check-ins */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex justify-between items-center mb-1">
@@ -291,7 +319,6 @@ export const PaginaDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 3: Check-outs */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex justify-between items-center mb-1">
@@ -315,7 +342,6 @@ export const PaginaDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 4: Disponíveis */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex justify-between items-center mb-1">
@@ -325,13 +351,13 @@ export const PaginaDashboard: React.FC = () => {
               </span>
             </div>
             <div className="flex items-baseline gap-2 mt-1">
-              <h3 className="font-['Manrope'] text-3xl font-extrabold text-[#111827]">{quartosDisponiveis}</h3>
+              <h3 className="font-['Manrope'] text-3xl font-extrabold text-[#111827]">{metricas.disponiveis}</h3>
             </div>
             <p className="text-xs text-[#6b7280] mt-1 font-medium">Livres</p>
           </div>
           <div className="mt-4 pt-3 border-t border-[#f3f4f6] flex items-center justify-between">
             <span className="text-[11px] font-semibold text-[#166534] bg-[#dcfce7] px-2 py-0.5 rounded-full">
-              {taxaDisponiveis}%
+              {metricas.taxaDisponiveis}%
             </span>
             <span className="text-xs text-[#6b7280]">{hospedesPresentes} hóspedes</span>
           </div>
@@ -372,7 +398,7 @@ export const PaginaDashboard: React.FC = () => {
             <div className="flex items-center gap-2.5">
               <h2 className="font-['Manrope'] text-xl font-bold text-[#111827]">Status dos Quartos</h2>
               <span className="text-xs font-bold text-[#245437] bg-[#f0fdf4] px-2.5 py-0.5 rounded-full border border-[#bbf7d0]">
-                {totalQuartos} Quartos
+                {metricas.total} Quartos
               </span>
             </div>
             <p className="text-xs text-[#6b7280] mt-1">
@@ -390,9 +416,9 @@ export const PaginaDashboard: React.FC = () => {
                     : 'bg-[#f3f4f6] text-[#4b5563] hover:bg-[#e5e7eb]'
                 }`}
               >
-                Todos ({totalQuartos})
+                Todos ({metricas.total})
               </button>
-              {quartosALimpar > 0 && (
+              {metricas.aLimpar > 0 && (
                 <button
                   onClick={() => setFiltroStatus('A_LIMPAR')}
                   className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
@@ -401,10 +427,10 @@ export const PaginaDashboard: React.FC = () => {
                       : 'bg-[#fff3dc] text-[#b45309] hover:bg-[#fde68a]'
                   }`}
                 >
-                  A Limpar ({quartosALimpar})
+                  A Limpar ({metricas.aLimpar})
                 </button>
               )}
-              {quartosEmLimpeza > 0 && (
+              {metricas.emLimpeza > 0 && (
                 <button
                   onClick={() => setFiltroStatus('EM_LIMPEZA')}
                   className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
@@ -413,7 +439,7 @@ export const PaginaDashboard: React.FC = () => {
                       : 'bg-[#e0f2fe] text-[#0369a1] hover:bg-[#bae6fd]'
                   }`}
                 >
-                  Em Limpeza ({quartosEmLimpeza})
+                  Em Limpeza ({metricas.emLimpeza})
                 </button>
               )}
               <button
@@ -424,7 +450,7 @@ export const PaginaDashboard: React.FC = () => {
                     : 'bg-[#dcfce7] text-[#166534] hover:bg-[#bbf7d0]'
                 }`}
               >
-                Disponíveis ({quartosDisponiveis})
+                Disponíveis ({metricas.disponiveis})
               </button>
               <button
                 onClick={() => setFiltroStatus('OCUPADO')}
@@ -434,7 +460,7 @@ export const PaginaDashboard: React.FC = () => {
                     : 'bg-[#fee2e2] text-[#991b1b] hover:bg-[#fecaca]'
                 }`}
               >
-                Ocupados ({quartosOcupados})
+                Ocupados ({metricas.ocupados})
               </button>
               <button
                 onClick={() => setFiltroStatus('AGUARDANDO_CHECKIN')}
@@ -444,9 +470,9 @@ export const PaginaDashboard: React.FC = () => {
                     : 'bg-[#fef3c7] text-[#92400e] hover:bg-[#fde68a]'
                 }`}
               >
-                Aguardando ({quartosAguardando})
+                Aguardando ({metricas.aguardando})
               </button>
-              {quartosReservados > 0 && (
+              {metricas.reservados > 0 && (
                 <button
                   onClick={() => setFiltroStatus('RESERVADO')}
                   className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
@@ -455,10 +481,10 @@ export const PaginaDashboard: React.FC = () => {
                       : 'bg-[#dbeafe] text-[#1e40af] hover:bg-[#bfdbfe]'
                   }`}
                 >
-                  Reservados ({quartosReservados})
+                  Reservados ({metricas.reservados})
                 </button>
               )}
-              {quartosManutencao > 0 && (
+              {metricas.manutencao > 0 && (
                 <button
                   onClick={() => setFiltroStatus('MANUTENCAO')}
                   className={`px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer ${
@@ -467,7 +493,7 @@ export const PaginaDashboard: React.FC = () => {
                       : 'bg-[#e5e7eb] text-[#374151] hover:bg-[#d1d5db]'
                   }`}
                 >
-                  Manutenção ({quartosManutencao})
+                  Manutenção ({metricas.manutencao})
                 </button>
               )}
             </div>
@@ -502,7 +528,6 @@ export const PaginaDashboard: React.FC = () => {
 
       {/* 3. ATIVIDADES DO DIA */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Painel de Chegadas */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-xs flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-[#f3f4f6]">
             <div className="flex items-center gap-2">
@@ -552,7 +577,6 @@ export const PaginaDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Painel de Saídas */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-xs flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-[#f3f4f6]">
             <div className="flex items-center gap-2">

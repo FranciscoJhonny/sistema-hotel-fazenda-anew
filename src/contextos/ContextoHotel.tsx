@@ -11,6 +11,7 @@ import {
   quartoService,
   reservaService,
   usuarioService,
+  vendaService,
 } from '../servicos/api';
 import { calcularDisponibilidadeQuartos, StatusDisponibilidadeQuarto, verificarConflitoQuarto } from '../servicos/conflitoReservas';
 import {
@@ -20,7 +21,6 @@ import {
   PaginaNavegacao, Produto, Quarto, Reserva, StatusQuarto, StatusReserva, Usuario, Venda,
 } from '../tipos';
 import { formatarHorarioParaTimeSpan } from '../utilitarios/formatadores';
-import { vendaService } from '../servicos/api';
 
 // Janela operacional para carga inicial em memória (histórico antigo fica na tela paginada)
 const JANELA_CARGA_INICIAL = {
@@ -191,6 +191,9 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
   const [carregando, setCarregando] = useState<boolean>(true);
   const [erro, setErro] = useState<string | null>(null);
 
+  // Carga prioritária em 2 fases:
+  // Fase 1 (bloqueante): quartos + reservas da janela operacional (libera a tela inicial imediatamente)
+  // Fase 2 (segundo plano): dados auxiliares e financeiros sem prender o spinner global
   const recarregarDados = async (silencioso = false) => {
     const modoSilencioso = typeof silencioso === 'boolean' ? silencioso : false;
     try {
@@ -199,19 +202,47 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const { dataInicio, dataFim } = calcularJanelaOperacional();
 
-      const [
-        quartosResult,
-        reservasResult,
-        hospedesResult,
-        produtosResult,
-        pacotesResult,
-        usuariosResult,
-        configuracaoResult,
-        consumosResult,
-        pagamentosResult,
-      ] = await Promise.all([
+      // FASE 1: Essencial para Dashboard, Mapa e Check-in
+      const [quartosResult, reservasResult] = await Promise.all([
         quartoService.listar({ apenasAtivos: true }),
         reservaService.listar({ dataInicio, dataFim, apenasAtivos: true }),
+      ]);
+
+      const dadosQuartos = (quartosResult as any)?.dados || [];
+      const quartosMapLocal = new Map<number, any>();
+      if (Array.isArray(dadosQuartos) && dadosQuartos.length > 0) {
+        const quartosNorm = dadosQuartos.map(normalizarQuartoDoBanco);
+        setQuartos(quartosNorm);
+        quartosNorm.forEach((q) => quartosMapLocal.set(Number(q.quartoid), q));
+      } else if ((quartosResult as any)?.erro) {
+        setErro(`Erro ao buscar quartos: ${(quartosResult as any).erro}`);
+      }
+
+      const dadosReservas = (reservasResult as any)?.dados || [];
+      if (Array.isArray(dadosReservas)) {
+        const reservasComQuartos = dadosReservas.map((reserva: any) => {
+          const quartoRel = reserva.quarto;
+          const qId = Number(reserva.quartoid || reserva.quartoId);
+          const quarto = quartoRel || quartosMapLocal.get(qId);
+          return {
+            ...reserva,
+            statusreserva: normalizarStatusReserva(reserva.statusreserva ?? reserva.status),
+            quartonumero: quarto?.numero || quartoRel?.numero || reserva.quartonumero || 'N/A',
+            quartocodigo: quarto?.codigoidentificador || quarto?.numero || reserva.quartocodigo || 'N/A',
+            quartocategoria: quarto?.categoria || quartoRel?.categoria || reserva.quartocategoria || 'N/A',
+            hospedenome: reserva.hospedenome || reserva.hospedeNome || 'Hóspede não encontrado',
+            hospedetelefone: reserva.hospedetelefone || reserva.hospedeTelefone || '',
+            hospedeemail: reserva.hospedeemail || reserva.hospedeEmail || '',
+          };
+        });
+        setReservas(reservasComQuartos);
+      }
+
+      // Libera a interface imediatamente após a Fase 1
+      if (!modoSilencioso) setCarregando(false);
+
+      // FASE 2: Carga em segundo plano (sem bloquear a tela)
+      Promise.allSettled([
         hospedeService.listar({ apenasAtivos: true }),
         produtoService.listar({ apenasAtivos: true }),
         pacoteService.listar({ apenasAtivos: true }),
@@ -219,77 +250,89 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
         configuracaoService.listar({ apenasAtivos: true }),
         consumoExtraService.listar({ apenasAtivos: true }),
         pagamentoService.listar({ apenasAtivos: true }),
-      ]);
+      ]).then(([
+        hospedesRes,
+        produtosRes,
+        pacotesRes,
+        usuariosRes,
+        configRes,
+        consumosRes,
+        pagamentosRes,
+      ]) => {
+        if (hospedesRes.status === 'fulfilled') {
+          const dadosHospedes = (hospedesRes.value as any)?.dados || [];
+          if (Array.isArray(dadosHospedes)) {
+            setHospedes(dadosHospedes as Hospede[]);
 
-      const dadosQuartos = (quartosResult as any)?.dados || [];
-      if (Array.isArray(dadosQuartos) && dadosQuartos.length > 0) {
-        setQuartos(dadosQuartos.map(normalizarQuartoDoBanco));
-      } else if ((quartosResult as any)?.erro) {
-        setErro(`Erro ao buscar quartos: ${(quartosResult as any).erro}`);
-      }
+            // Enriquece eventuais reservas que vieram sem nome do hóspede
+            const hospMap = new Map<number, any>();
+            dadosHospedes.forEach((h: any) => hospMap.set(Number(h.hospedeid || h.hospedeId), h));
+            setReservas((prev) =>
+              prev.map((r: any) => {
+                if (r.hospedenome && r.hospedenome !== 'Hóspede não encontrado') return r;
+                const h = hospMap.get(Number(r.hospedeid || r.hospedeId));
+                if (!h) return r;
+                return {
+                  ...r,
+                  hospedenome: h.nomecompleto || r.hospedenome,
+                  hospedetelefone: h.telefone || r.hospedetelefone,
+                  hospedeemail: h.email || r.hospedeemail,
+                };
+              })
+            );
+          }
+        }
 
-      const dadosHospedes = (hospedesResult as any)?.dados || [];
-      if (Array.isArray(dadosHospedes)) {
-        setHospedes(dadosHospedes as Hospede[]);
-      }
+        if (produtosRes.status === 'fulfilled') {
+          const dadosProdutos = (produtosRes.value as any)?.dados || [];
+          if (Array.isArray(dadosProdutos)) {
+            setProdutos(
+              dadosProdutos.map((p: any) => ({
+                ...p,
+                preco: Number(p.preco ?? p.valor ?? 0),
+                estoque: Number(p.estoque ?? p.estoqueatual ?? 0),
+                valor: Number(p.valor ?? p.preco ?? 0),
+                estoqueatual: Number(p.estoqueatual ?? p.estoque ?? 0),
+              })) as Produto[]
+            );
+          }
+        }
 
-      const dadosReservas = (reservasResult as any)?.dados || [];
-      if (Array.isArray(dadosReservas)) {
-        const reservasComQuartos = dadosReservas.map((reserva: any) => {
-          const quartoRel = reserva.quarto;
-          const quarto = quartoRel || dadosQuartos?.find((q: any) => Number(q.quartoid || q.quartoId) === Number(reserva.quartoid || reserva.quartoId));
-          const hospede = dadosHospedes?.find((h: any) => Number(h.hospedeid || h.hospedeId) === Number(reserva.hospedeid || reserva.hospedeId));
-          return {
-            ...reserva,
-            statusreserva: normalizarStatusReserva(reserva.statusreserva ?? reserva.status),
-            quartonumero: quarto?.numero || quartoRel?.numero || reserva.quartonumero || 'N/A',
-            quartocodigo: quarto?.codigoidentificador || quarto?.numero || reserva.quartocodigo || 'N/A',
-            quartocategoria: quarto?.categoria || quartoRel?.categoria || reserva.quartocategoria || 'N/A',
-            hospedenome: hospede?.nomecompleto || reserva.hospedenome || 'Hóspede não encontrado',
-            hospedetelefone: hospede?.telefone || reserva.hospedetelefone || '',
-            hospedeemail: hospede?.email || reserva.hospedeemail || '',
-          };
-        });
-        setReservas(reservasComQuartos);
-      }
+        if (consumosRes.status === 'fulfilled') {
+          const dadosConsumos = (consumosRes.value as any)?.dados || [];
+          if (Array.isArray(dadosConsumos)) setConsumosExtras(dadosConsumos as ConsumoExtra[]);
+        }
 
-      const dadosProdutos = (produtosResult as any)?.dados || [];
-      if (Array.isArray(dadosProdutos)) {
-        const prods = dadosProdutos.map((p: any) => ({
-          ...p,
-          preco: Number(p.preco ?? p.valor ?? 0),
-          estoque: Number(p.estoque ?? p.estoqueatual ?? 0),
-          valor: Number(p.valor ?? p.preco ?? 0),
-          estoqueatual: Number(p.estoqueatual ?? p.estoque ?? 0),
-        }));
-        setProdutos(prods as Produto[]);
-      }
+        if (pacotesRes.status === 'fulfilled') {
+          const dadosPacotes = (pacotesRes.value as any)?.dados || [];
+          if (Array.isArray(dadosPacotes)) setPacotes(dadosPacotes as Pacote[]);
+        }
 
-      const dadosConsumos = (consumosResult as any)?.dados || [];
-      if (Array.isArray(dadosConsumos)) setConsumosExtras(dadosConsumos as ConsumoExtra[]);
+        if (usuariosRes.status === 'fulfilled') {
+          const dadosUsuarios = (usuariosRes.value as any)?.dados || [];
+          if (Array.isArray(dadosUsuarios)) setUsuarios(dadosUsuarios as Usuario[]);
+        }
 
-      const dadosPacotes = (pacotesResult as any)?.dados || [];
-      if (Array.isArray(dadosPacotes)) setPacotes(dadosPacotes as Pacote[]);
+        if (pagamentosRes.status === 'fulfilled') {
+          const dadosPagamentos = (pagamentosRes.value as any)?.dados || [];
+          if (Array.isArray(dadosPagamentos)) setPagamentos(dadosPagamentos as Pagamento[]);
+        }
 
-      const dadosUsuarios = (usuariosResult as any)?.dados || [];
-      if (Array.isArray(dadosUsuarios)) setUsuarios(dadosUsuarios as Usuario[]);
-
-      const dadosPagamentos = (pagamentosResult as any)?.dados || [];
-      if (Array.isArray(dadosPagamentos)) setPagamentos(dadosPagamentos as Pagamento[]);
-
-      const dadosConfiguracao = (configuracaoResult as any)?.dados || [];
-      if (Array.isArray(dadosConfiguracao)) {
-        const configBanco = dadosConfiguracao.reduce((resultado: any, item: any) => {
-          const chave = String(item.chave ?? item.Chave ?? '').toLowerCase();
-          if (chave === 'checkintime') resultado.checkintime = item.valor ?? item.Valor;
-          if (chave === 'checkouttime') resultado.checkouttime = item.valor ?? item.Valor;
-          return resultado;
-        }, {});
-        setConfiguracoes({ ...configuracaoPadrao, ...configBanco });
-      }
+        if (configRes.status === 'fulfilled') {
+          const dadosConfiguracao = (configRes.value as any)?.dados || [];
+          if (Array.isArray(dadosConfiguracao)) {
+            const configBanco = dadosConfiguracao.reduce((resultado: any, item: any) => {
+              const chave = String(item.chave ?? item.Chave ?? '').toLowerCase();
+              if (chave === 'checkintime') resultado.checkintime = item.valor ?? item.Valor;
+              if (chave === 'checkouttime') resultado.checkouttime = item.valor ?? item.Valor;
+              return resultado;
+            }, {});
+            setConfiguracoes({ ...configuracaoPadrao, ...configBanco });
+          }
+        }
+      });
     } catch (error: any) {
       setErro(error?.message || 'Erro inesperado ao carregar dados da API.');
-    } finally {
       if (!modoSilencioso) setCarregando(false);
     }
   };
