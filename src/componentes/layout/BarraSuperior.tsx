@@ -1,17 +1,7 @@
-import React, { useState } from 'react';
 import {
-  Menu,
-  Bell,
-  Calendar as CalendarIcon,
-  Search,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
-  LogOut,
-  User,
-  Shield,
-  KeyRound,
+  Menu
 } from 'lucide-react';
+import React, { useState } from 'react';
 import { useHotel } from '../../contextos/ContextoHotel';
 import { ModalAlterarSenha } from '../usuario/ModalAlterarSenha';
 
@@ -61,7 +51,7 @@ export const BarraSuperior: React.FC<BarraSuperiorProps> = ({ onAbrirMobile }) =
 
   const totalNotificacoes = chegadasHoje.length + saidasHoje.length;
 
- return (
+  return (
     <header className="min-h-16 w-full border-b border-[#e5e7eb] bg-white flex flex-col justify-center px-4 md:px-8 sticky top-0 z-30">
       <div className="h-16 w-full flex justify-between items-center">
         {/* Esquerda: Botão Mobile + Título + Abas (Desktop) */}
@@ -88,11 +78,10 @@ export const BarraSuperior: React.FC<BarraSuperiorProps> = ({ onAbrirMobile }) =
                     setAbaDashboard('VISAO_GERAL');
                     if (paginaAtual !== 'dashboard') navegarPara('dashboard');
                   }}
-                  className={`pb-4 pt-4 border-b-2 transition-colors cursor-pointer font-semibold ${
-                    abaDashboard === 'VISAO_GERAL' && paginaAtual === 'dashboard'
+                  className={`pb-4 pt-4 border-b-2 transition-colors cursor-pointer font-semibold ${abaDashboard === 'VISAO_GERAL' && paginaAtual === 'dashboard'
                       ? 'border-[#245437] text-[#245437]'
                       : 'border-transparent text-[#6b7280] hover:text-[#111827]'
-                  }`}
+                    }`}
                 >
                   Visão Geral
                 </button>
@@ -101,11 +90,10 @@ export const BarraSuperior: React.FC<BarraSuperiorProps> = ({ onAbrirMobile }) =
                     setAbaDashboard('RELATORIO_FAZENDA');
                     if (paginaAtual !== 'dashboard') navegarPara('dashboard');
                   }}
-                  className={`pb-4 pt-4 border-b-2 transition-colors cursor-pointer font-semibold flex items-center gap-1.5 ${
-                    abaDashboard === 'RELATORIO_FAZENDA' || paginaAtual === 'relatorio-fazenda'
+                  className={`pb-4 pt-4 border-b-2 transition-colors cursor-pointer font-semibold flex items-center gap-1.5 ${abaDashboard === 'RELATORIO_FAZENDA' || paginaAtual === 'relatorio-fazenda'
                       ? 'border-[#245437] text-[#245437]'
                       : 'border-transparent text-[#6b7280] hover:text-[#111827]'
-                  }`}
+                    }`}
                 >
                   Folha de Estadia (Fazenda)
                 </button>
@@ -129,11 +117,10 @@ export const BarraSuperior: React.FC<BarraSuperiorProps> = ({ onAbrirMobile }) =
               setAbaDashboard('VISAO_GERAL');
               if (paginaAtual !== 'dashboard') navegarPara('dashboard');
             }}
-            className={`py-2.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
-              abaDashboard === 'VISAO_GERAL' && paginaAtual === 'dashboard'
+            className={`py-2.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${abaDashboard === 'VISAO_GERAL' && paginaAtual === 'dashboard'
                 ? 'border-[#245437] text-[#245437]'
                 : 'border-transparent text-[#6b7280] hover:text-[#111827]'
-            }`}
+              }`}
           >
             Visão Geral
           </button>
@@ -143,11 +130,10 @@ export const BarraSuperior: React.FC<BarraSuperiorProps> = ({ onAbrirMobile }) =
               setAbaDashboard('RELATORIO_FAZENDA');
               if (paginaAtual !== 'dashboard') navegarPara('dashboard');
             }}
-            className={`py-2.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
-              abaDashboard === 'RELATORIO_FAZENDA' || paginaAtual === 'relatorio-fazenda'
+            className={`py-2.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${abaDashboard === 'RELATORIO_FAZENDA' || paginaAtual === 'relatorio-fazenda'
                 ? 'border-[#245437] text-[#245437]'
                 : 'border-transparent text-[#6b7280] hover:text-[#111827]'
-            }`}
+              }`}
           >
             Folha de Estadia (Fazenda)
           </button>
