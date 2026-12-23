@@ -910,7 +910,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
             <div>
               <h2 className="text-base font-bold font-['Manrope']">Remanejamento & Alteração de Estadia</h2>
               <p className="text-xs text-white/80">
-                {reserva.hospedenome || 'Hóspede'} • Quarto Atual #{reserva.quartonumero || quartoAtualObj?.numero || 'N/A'} •
+                {reserva.hospedenome || 'Hóspede'} • Quarto Atual #{quartoAtualObj?.codigoidentificador || 'N/A'} •
                 Reserva #{reserva.codigo}
               </p>
             </div>
@@ -944,7 +944,7 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
               >
                 <option value={reserva.quartoid}>
                   Manter quarto atual (#
-                  {quartoAtualObj?.codigoidentificador || quartoAtualObj?.numero || reserva.quartonumero} -{' '}
+                  {quartoAtualObj?.codigoidentificador} -{' '}
                   {quartoAtualObj?.categoria || reserva.quartocategoria})
                 </option>
                 {quartosDisponibilidade
@@ -1294,10 +1294,10 @@ export const ModalTrocaQuartoEAdicional: React.FC<ModalTrocaQuartoEAdicionalProp
                               </span>
                               <span
                                 className={`px-2 py-0.5 rounded text-[10px] font-bold ${item.categoria === 'ADULTO'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : item.categoria === 'CRIANCA_MEIA'
-                                      ? 'bg-amber-100 text-amber-800'
-                                      : 'bg-slate-100 text-slate-700'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : item.categoria === 'CRIANCA_MEIA'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-700'
                                   }`}
                               >
                                 {item.categoria === 'ADULTO'

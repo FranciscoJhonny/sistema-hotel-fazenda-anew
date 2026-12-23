@@ -152,17 +152,7 @@ export const BarraLateral: React.FC<BarraLateralProps> = ({
       label: 'Check-out',
       icone: <LogOut className="w-5 h-5" />,
       contador: checkoutsHoje,
-    },
-    {
-      id: 'produtos',
-      label: 'Produto',
-      icone: <Package className="w-5 h-5" />,
-    },
-    {
-      id: 'quartos',
-      label: 'Quartos',
-      icone: <DoorOpen className="w-5 h-5" />,
-    },
+    },   
   ];
 
   const itensMenuDiretoria: {
