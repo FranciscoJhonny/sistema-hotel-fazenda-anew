@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Clock,
   Coffee,
@@ -8,6 +9,8 @@ import {
   Layers,
   LoaderCircle,
   LogOut,
+  Minus,
+  Pencil,
   Plus,
   Printer,
   Receipt,
@@ -44,6 +47,13 @@ const extrairDataIso = (valor: any): string => {
   return String(valor).slice(0, 10);
 };
 
+const normalizarDataIsoUtc = (valor: any): string => {
+  if (!valor) return new Date().toISOString();
+  const str = String(valor).trim();
+  const dt = new Date(str.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(str) ? str : `${str}Z`);
+  return isNaN(dt.getTime()) ? new Date().toISOString() : dt.toISOString();
+};
+
 const obterDataHojeLocal = (): string => {
   const agora = new Date();
   const ano = agora.getFullYear();
@@ -74,6 +84,8 @@ export const PaginaCheckout: React.FC = () => {
     hospedes,
     quartos,
     criarConsumoExtra,
+    atualizarConsumoExtra,
+    excluirConsumoExtra,
     realizarCheckout,
     recarregarDados,
     usuarioAtual,
@@ -98,6 +110,13 @@ export const PaginaCheckout: React.FC = () => {
   const [quantidadeConsumo, setQuantidadeConsumo] = useState(1);
   const [salvandoConsumo, setSalvandoConsumo] = useState(false);
   const [consumosPendentes, setConsumosPendentes] = useState<ConsumoPendente[]>([]);
+
+  // Estados para edição e exclusão de consumos já lançados na conta
+  const [consumoEditandoId, setConsumoEditandoId] = useState<number | null>(null);
+  const [quantidadeEditando, setQuantidadeEditando] = useState<number>(1);
+  const [atualizandoConsumoId, setAtualizandoConsumoId] = useState<number | null>(null);
+  const [consumoParaExcluir, setConsumoParaExcluir] = useState<any | null>(null);
+  const [excluindoConsumo, setExcluindoConsumo] = useState(false);
 
   const [linhasPagamento, setLinhasPagamento] = useState<LinhaPagamento[]>([]);
 
@@ -151,11 +170,21 @@ export const PaginaCheckout: React.FC = () => {
       const cAtivo = getVal(c, 'ativo', 'ativo') !== false;
       if (!cAtivo) return;
       const rId = Number(getVal(c, 'reservaid', 'reservaId'));
+      const qtdNorm = Math.max(1, Number(getVal(c, 'quantidade', 'quantidade') || 1));
+      const totalNorm = Number(getVal(c, 'valortotal', 'valorTotal') || 0);
+      const unitRaw = Number(getVal(c, 'valorunitario', 'valorUnitario') || 0);
+      const unitNorm = unitRaw > 0 ? unitRaw : Number((totalNorm / qtdNorm).toFixed(2));
       const normalizado = {
         ...c,
         consumoid: Number(getVal(c, 'consumoid', 'consumoId')),
-        valortotal: Number(getVal(c, 'valortotal', 'valorTotal') || 0),
-        quantidade: Number(getVal(c, 'quantidade', 'quantidade') || 1),
+        reservaid: rId,
+        valortotal: totalNorm,
+        valorunitario: unitNorm,
+        quantidade: qtdNorm,
+        categoria: getVal(c, 'categoria', 'categoria') || 'CONSUMO',
+        descricao: getVal(c, 'descricao', 'descricao') || '',
+        dataconsumo: getVal(c, 'dataconsumo', 'dataConsumo') || getVal(c, 'data_consumo', 'dataConsumo'),
+        observacoes: getVal(c, 'observacoes', 'observacoes') ?? null,
         produtoid: getVal(c, 'produtoid', 'produtoId'),
         produtonome: getVal(c, 'produtonome', 'produtoNome') || c.descricao,
       };
@@ -720,6 +749,137 @@ export const PaginaCheckout: React.FC = () => {
     setConsumosPendentes((atuais) => atuais.filter((_, posicao) => posicao !== indice));
   };
 
+  // Sincroniza a linha de pagamento padrão após alteração/exclusão de consumo
+  const sincronizarPagamentosComNovosConsumos = (novoTotalConsumos: number) => {
+    if (!reservaSelecionada) return;
+    setLinhasPagamento((prev) => {
+      if (prev.length === 1 && prev[0].tipoLancamento === 'SALDO_RESERVA' && prev[0].id.startsWith('pag-total-')) {
+        const novoTotal = Number((Number(reservaSelecionada.saldo || 0) + novoTotalConsumos).toFixed(2));
+        return [
+          {
+            ...prev[0],
+            descricao: novoTotal <= 0 ? 'Conta Quitada na Reserva (R$ 0,00)' : 'Conta Total (Hospedagem + Consumos)',
+            valor: novoTotal,
+          },
+        ];
+      }
+      // Se estiver no cenário "Pagar Separado" com uma única linha de consumo extra, atualiza ou remove
+      const linhasConsumo = prev.filter((l) => l.tipoLancamento === 'CONSUMO_EXTRA' && l.id.startsWith('pag-cons-'));
+      if (linhasConsumo.length === 1) {
+        if (novoTotalConsumos <= 0 && prev.length > 1) {
+          return prev.filter((l) => l.id !== linhasConsumo[0].id);
+        }
+        return prev.map((l) =>
+          l.id === linhasConsumo[0].id ? { ...l, valor: Number(novoTotalConsumos.toFixed(2)) } : l
+        );
+      }
+      return prev;
+    });
+  };
+
+  const iniciarEdicaoConsumo = (consumo: any) => {
+    setFeedbackErro(null);
+    setConsumoEditandoId(consumo.consumoid);
+    setQuantidadeEditando(Math.max(1, Number(consumo.quantidade || 1)));
+  };
+
+  const cancelarEdicaoConsumo = () => {
+    setConsumoEditandoId(null);
+    setQuantidadeEditando(1);
+  };
+
+  const salvarEdicaoQuantidadeConsumo = async (consumo: any) => {
+    const idReal = Number(consumo.consumoid);
+    if (!Number.isFinite(idReal) || idReal <= 0) {
+      setFeedbackErro('Não foi possível identificar o ID deste consumo para atualização.');
+      return;
+    }
+
+    const novaQtd = Math.floor(Number(quantidadeEditando));
+    if (!Number.isFinite(novaQtd) || novaQtd < 1) {
+      setFeedbackErro('A quantidade deve ser de no mínimo 1.');
+      return;
+    }
+
+    const valorUnitario = Number(consumo.valorunitario || 0);
+    if (valorUnitario <= 0) {
+      setFeedbackErro('Valor unitário inválido para recalcular o consumo.');
+      return;
+    }
+
+    const diferencaTotal = Number(((novaQtd - Number(consumo.quantidade || 1)) * valorUnitario).toFixed(2));
+    const novoTotalConsumos = Number(Math.max(0, totalConsumosDaConta + diferencaTotal).toFixed(2));
+
+    setFeedbackErro(null);
+    setAtualizandoConsumoId(idReal);
+    try {
+      const res = await atualizarConsumoExtra(idReal, {
+        reservaid: Number(consumo.reservaid || reservaSelecionada?.reservaid),
+        produtoid: consumo.produtoid ? Number(consumo.produtoid) : null,
+        descricao: consumo.descricao || consumo.produtonome || 'Consumo Extra',
+        categoria: consumo.categoria || 'CONSUMO',
+        quantidade: novaQtd,
+        valorunitario: valorUnitario,
+        valortotal: Number((novaQtd * valorUnitario).toFixed(2)),
+        dataconsumo: normalizarDataIsoUtc(consumo.dataconsumo),
+        observacoes: consumo.observacoes ?? null,
+      });
+
+      if (!res.sucesso) {
+        setFeedbackErro(res.mensagem || 'Não foi possível atualizar a quantidade do consumo.');
+        return;
+      }
+
+      sincronizarPagamentosComNovosConsumos(novoTotalConsumos);
+      setConsumoEditandoId(null);
+      setFeedbackSucesso(
+        `Quantidade de "${consumo.produtonome || consumo.descricao}" atualizada para ${novaQtd}x (${formatarMoeda(novaQtd * valorUnitario)}).`
+      );
+      setTimeout(() => setFeedbackSucesso(null), 4000);
+      await recarregarDados(true);
+    } finally {
+      setAtualizandoConsumoId(null);
+    }
+  };
+
+  const confirmarExclusaoConsumo = async () => {
+    if (!consumoParaExcluir || excluindoConsumo) return;
+
+    const idReal = Number(consumoParaExcluir.consumoid);
+    if (!Number.isFinite(idReal) || idReal <= 0) {
+      setFeedbackErro('Não foi possível identificar o ID deste consumo para exclusão.');
+      setConsumoParaExcluir(null);
+      return;
+    }
+
+    const nomeItem = consumoParaExcluir.produtonome || consumoParaExcluir.descricao || 'Consumo';
+    const valorRemovido = Number(consumoParaExcluir.valortotal || 0);
+    const novoTotalConsumos = Number(Math.max(0, totalConsumosDaConta - valorRemovido).toFixed(2));
+
+    setFeedbackErro(null);
+    setExcluindoConsumo(true);
+    try {
+      const res = await excluirConsumoExtra(idReal);
+      if (!res.sucesso) {
+        setFeedbackErro(res.mensagem || 'Não foi possível excluir o consumo da conta.');
+        return;
+      }
+
+      if (consumoEditandoId === idReal) {
+        cancelarEdicaoConsumo();
+      }
+      sincronizarPagamentosComNovosConsumos(novoTotalConsumos);
+      setConsumoParaExcluir(null);
+      setFeedbackSucesso(
+        `Consumo "${nomeItem}" (${formatarMoeda(valorRemovido)}) excluído da conta com sucesso.`
+      );
+      setTimeout(() => setFeedbackSucesso(null), 4000);
+      await recarregarDados(true);
+    } finally {
+      setExcluindoConsumo(false);
+    }
+  };
+
   const salvarConsumosPendentes = async (reserva: any): Promise<{ sucesso: boolean; mensagem: string }> => {
     let mensagemErro = '';
     try {
@@ -838,6 +998,8 @@ export const PaginaCheckout: React.FC = () => {
                       setReservaSelecionada(res);
                       setObservacoesCheckout(res.observacoes_checkout || '');
                       setConsumosPendentes([]);
+                      setConsumoEditandoId(null);
+                      setConsumoParaExcluir(null);
                       setFeedbackErro(null);
                     }}
                     className={`bg-white border rounded-2xl p-4 transition-all cursor-pointer ${selecionado
@@ -933,14 +1095,126 @@ export const PaginaCheckout: React.FC = () => {
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#717971] block">
                     Consumos da Conta:
                   </span>
-                  {consumosDaReserva.map((consumo: any) => (
-                    <div key={`salvo-${consumo.consumoid}`} className="flex justify-between gap-2 p-2 rounded-lg bg-[#f8f9fa]">
-                      <span className="truncate">
-                        {consumo.quantidade}x {consumo.produtonome || consumo.descricao}
-                      </span>
-                      <span className="font-semibold shrink-0">{formatarMoeda(consumo.valortotal)}</span>
-                    </div>
-                  ))}
+                  {consumosDaReserva.map((consumo: any) => {
+                    const estaEditando = consumoEditandoId === consumo.consumoid;
+                    const estaAtualizando = atualizandoConsumoId === consumo.consumoid;
+                    const subtotalEditado = Number((quantidadeEditando * Number(consumo.valorunitario || 0)).toFixed(2));
+
+                    if (estaEditando) {
+                      return (
+                        <div
+                          key={`salvo-${consumo.consumoid}`}
+                          className="p-2.5 rounded-lg bg-[#e6f4ea]/60 border border-[#053d1e]/40 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#191c1d] truncate">
+                              {consumo.produtonome || consumo.descricao}
+                            </span>
+                            <span className="text-[10px] text-[#414941] shrink-0">
+                              {formatarMoeda(consumo.valorunitario)}/un
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={estaAtualizando || quantidadeEditando <= 1}
+                                onClick={() => setQuantidadeEditando((q) => Math.max(1, q - 1))}
+                                className="p-1 rounded-md border border-[#c1c9bf] bg-white hover:bg-[#f3f4f5] disabled:opacity-40 cursor-pointer"
+                                title="Diminuir quantidade"
+                              >
+                                <Minus className="w-3.5 h-3.5 text-[#191c1d]" />
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                value={quantidadeEditando}
+                                disabled={estaAtualizando}
+                                onChange={(e) => setQuantidadeEditando(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    salvarEdicaoQuantidadeConsumo(consumo);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    cancelarEdicaoConsumo();
+                                  }
+                                }}
+                                aria-label="Nova quantidade"
+                                className="w-14 px-1.5 py-1 text-center text-xs font-bold bg-white border border-[#c1c9bf] rounded-md focus:outline-none focus:border-[#053d1e]"
+                              />
+                              <button
+                                type="button"
+                                disabled={estaAtualizando}
+                                onClick={() => setQuantidadeEditando((q) => q + 1)}
+                                className="p-1 rounded-md border border-[#c1c9bf] bg-white hover:bg-[#f3f4f5] disabled:opacity-40 cursor-pointer"
+                                title="Aumentar quantidade"
+                              >
+                                <Plus className="w-3.5 h-3.5 text-[#191c1d]" />
+                              </button>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="font-bold text-[#053d1e]">{formatarMoeda(subtotalEditado)}</span>
+                              <button
+                                type="button"
+                                disabled={estaAtualizando}
+                                onClick={() => salvarEdicaoQuantidadeConsumo(consumo)}
+                                className="p-1 rounded-md bg-[#053d1e] text-white hover:bg-[#14532d] disabled:opacity-50 cursor-pointer"
+                                title="Salvar quantidade"
+                              >
+                                {estaAtualizando ? (
+                                  <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Check className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={estaAtualizando}
+                                onClick={cancelarEdicaoConsumo}
+                                className="p-1 rounded-md border border-[#c1c9bf] bg-white text-[#414941] hover:bg-[#f3f4f5] disabled:opacity-50 cursor-pointer"
+                                title="Cancelar edição"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={`salvo-${consumo.consumoid}`}
+                        className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#f8f9fa]"
+                      >
+                        <span className="truncate">
+                          {consumo.quantidade}x {consumo.produtonome || consumo.descricao}
+                        </span>
+                        <span className="flex items-center gap-1.5 font-semibold shrink-0">
+                          <span>{formatarMoeda(consumo.valortotal)}</span>
+                          <button
+                            type="button"
+                            disabled={excluindoConsumo || atualizandoConsumoId !== null}
+                            onClick={() => iniciarEdicaoConsumo(consumo)}
+                            className="p-1 text-[#414941] hover:text-[#053d1e] hover:bg-[#e6f4ea] rounded-md transition-colors disabled:opacity-40 cursor-pointer"
+                            title="Editar quantidade"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={excluindoConsumo || atualizandoConsumoId !== null}
+                            onClick={() => setConsumoParaExcluir(consumo)}
+                            className="p-1 text-[#ba1a1a] hover:text-[#93000a] hover:bg-[#ffdad6] rounded-md transition-colors disabled:opacity-40 cursor-pointer"
+                            title="Excluir consumo"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
                   {consumosPendentes.map((consumo, indice) => {
                     const produto = produtosMap.get(consumo.produtoId);
                     const preco = Number(getVal(produto, 'preco', 'preco') || 0);
@@ -1548,6 +1822,24 @@ export const PaginaCheckout: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modal de Confirmação de Exclusão de Consumo */}
+      <ModalConfirmacao
+        aberto={Boolean(consumoParaExcluir)}
+        titulo="Excluir Consumo da Conta"
+        mensagem={
+          consumoParaExcluir
+            ? `Tem certeza que deseja excluir "${consumoParaExcluir.quantidade}x ${consumoParaExcluir.produtonome || consumoParaExcluir.descricao}" (${formatarMoeda(consumoParaExcluir.valortotal)}) da conta de ${reservaSelecionada?.hospedenome || 'o hóspede'}? O Total de Consumos e o Saldo Pendente serão recalculados imediatamente.`
+            : ''
+        }
+        tipo="perigo"
+        textoConfirmar={excluindoConsumo ? 'Excluindo...' : 'Sim, Excluir'}
+        textoCancelar="Cancelar"
+        onConfirmar={confirmarExclusaoConsumo}
+        onCancelar={() => {
+          if (!excluindoConsumo) setConsumoParaExcluir(null);
+        }}
+      />
 
       {/* Modal de Confirmação de Check-out com Conta Zerada */}
       <ModalConfirmacao

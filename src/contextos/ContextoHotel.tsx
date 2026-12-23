@@ -120,6 +120,20 @@ interface ContextoHotelType {
     data_consumo?: string;
   }) => Promise<{ sucesso: boolean; mensagem: string; consumo?: ConsumoExtra }>;
   excluirConsumoExtra: (consumoId: number | string) => Promise<{ sucesso: boolean; mensagem: string }>;
+  atualizarConsumoExtra: (
+    consumoId: number | string,
+    dados: {
+      reservaid: number;
+      produtoid?: number | null;
+      descricao: string;
+      categoria?: string;
+      quantidade: number;
+      valorunitario: number;
+      valortotal?: number;
+      dataconsumo?: string;
+      observacoes?: string | null;
+    }
+  ) => Promise<{ sucesso: boolean; mensagem: string; consumo?: ConsumoExtra }>;
   cadastrarHospede: (hospede: Omit<Hospede, 'hospedeid' | 'datainclusao' | 'dataoperacao' | 'ativo'>) => Promise<Hospede>;
   editarHospede: (id: number | string, dados: Partial<Hospede>) => Promise<void>;
   excluirHospede: (id: number | string) => Promise<boolean>;
@@ -1004,11 +1018,84 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const excluirConsumoExtra = async (consumoId: number | string) => {
-    const res = await consumoExtraService.desativar(consumoId);
+    const idNum = Number(consumoId);
+    if (!Number.isFinite(idNum) || idNum <= 0) {
+      return { sucesso: false, mensagem: 'Identificador do consumo inválido.' };
+    }
+    const res = await consumoExtraService.desativar(idNum);
     if (!res.sucesso) return { sucesso: false, mensagem: res.erro || 'Erro ao excluir consumo' };
 
-    setConsumosExtras((prev) => prev.filter((c) => String(c.consumoid) !== String(consumoId)));
+    setConsumosExtras((prev) =>
+      prev.filter((c: any) => Number(c.consumoid ?? c.consumoId) !== idNum)
+    );
     return { sucesso: true, mensagem: 'Consumo removido!' };
+  };
+
+  const atualizarConsumoExtra = async (
+    consumoId: number | string,
+    dados: {
+      reservaid: number;
+      produtoid?: number | null;
+      descricao: string;
+      categoria?: string;
+      quantidade: number;
+      valorunitario: number;
+      valortotal?: number;
+      dataconsumo?: string;
+      observacoes?: string | null;
+    }
+  ) => {
+    const idNum = Number(consumoId);
+    if (!Number.isFinite(idNum) || idNum <= 0) {
+      return { sucesso: false, mensagem: 'Identificador do consumo inválido.' };
+    }
+    const qtd = Math.floor(Number(dados.quantidade));
+    const vUnit = Number(dados.valorunitario);
+    if (!Number.isFinite(qtd) || qtd < 1) {
+      return { sucesso: false, mensagem: 'A quantidade deve ser de no mínimo 1.' };
+    }
+    if (!Number.isFinite(vUnit) || vUnit <= 0) {
+      return { sucesso: false, mensagem: 'O valor unitário deve ser maior que zero.' };
+    }
+
+    const vTotal = Number((qtd * vUnit).toFixed(2));
+    const payload: any = {
+      consumoId: idNum,
+      reservaId: Number(dados.reservaid),
+      produtoId: dados.produtoid ? Number(dados.produtoid) : null,
+      descricao: String(dados.descricao || '').trim(),
+      categoria: dados.categoria || 'CONSUMO',
+      quantidade: qtd,
+      valorUnitario: vUnit,
+      valorTotal: vTotal,
+      dataConsumo: dados.dataconsumo || new Date().toISOString(),
+      observacoes: dados.observacoes ?? null,
+      ativo: true,
+    };
+
+    const res = await consumoExtraService.atualizar(idNum, payload);
+    if (!res.sucesso) {
+      return { sucesso: false, mensagem: res.erro || 'Erro ao atualizar consumo na API.' };
+    }
+
+    const atualizado = (res.dados || {
+      ...dados,
+      consumoid: idNum,
+      consumoId: idNum,
+      quantidade: qtd,
+      valorunitario: vUnit,
+      valorUnitario: vUnit,
+      valortotal: vTotal,
+      valorTotal: vTotal,
+      ativo: true,
+    }) as ConsumoExtra;
+
+    setConsumosExtras((prev) =>
+      prev.map((c: any) =>
+        Number(c.consumoid ?? c.consumoId) === idNum ? { ...c, ...atualizado } : c
+      )
+    );
+    return { sucesso: true, mensagem: 'Consumo atualizado com sucesso!', consumo: atualizado };
   };
 
   const cadastrarHospede = async (dados: Omit<Hospede, 'hospedeid' | 'datainclusao' | 'dataoperacao' | 'ativo'>): Promise<Hospede> => {
@@ -1166,7 +1253,7 @@ export const ProvedorHotel: React.FC<{ children: React.ReactNode }> = ({ childre
       criarQuarto, editarQuarto, excluirQuarto,
       verificarDisponibilidade, criarReserva, atualizarReserva, cancelarReserva,
       suspenderReservaComCredito, trocarQuartoReserva,
-      realizarCheckin, realizarCheckout, criarConsumoExtra, excluirConsumoExtra,
+      realizarCheckin, realizarCheckout, criarConsumoExtra, atualizarConsumoExtra, excluirConsumoExtra,
       cadastrarHospede, editarHospede, excluirHospede, atualizarEstoqueProduto,
       criarProduto, editarProduto, excluirProduto, registrarVenda, salvarConfiguracoes, restaurarDadosPadrao,
       recarregarDados,
